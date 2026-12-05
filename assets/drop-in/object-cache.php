@@ -530,8 +530,7 @@ class WP_Object_Cache {
     $this->has_igbinary = function_exists( 'igbinary_serialize' ) && ! $force_serialize;
     $this->salt         = defined( 'WP_CACHE_KEY_SALT' )
       ? WP_CACHE_KEY_SALT
-      : substr( base64_encode( md5( $this->salt . $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT ) ), 0, 12 );
-    $this->salt = preg_replace( '/[^-_A-Za-z0-9]/', '_', $this->salt );
+      : preg_replace( '/[^-_A-Za-z0-9]/', '_', substr( base64_encode( md5( $this->salt . $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT ) ), 0, 12 ) );
     $this->apcusalt = $this->salt . '|';
     $this->sqlite_path = $this->create_database_path();
 
