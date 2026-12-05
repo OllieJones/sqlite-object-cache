@@ -13,12 +13,12 @@
  * Tested up to: 7.1.3
  * Stable tag: 1.6.7
  *
- * NOTE: This uses the file .../wp-content/.ht.object_cache.sqlite
- * and the associated files .../wp-content/.ht.object_cache.sqlite-shm
- * and .../wp-content/.ht.object_cache.sqlite-wal to hold cached data.
- * These start with .ht. for security: Many web servers block requests
- * for files with that prefix. Use the UNIX ls -a command to
- * see these files from your command line.
+ * NOTE: This uses the file .../wp-content/.ht.object-cache.<token>.sqlite
+ * and the associated files ending in -shm and -wal to hold cached data.
+ * The token comes from AUTH_KEY and AUTH_SALT in wp-config.php, so nobody
+ * who lacks them can guess these names. They also start with .ht. because
+ * many web servers block requests for files with that prefix. Use the UNIX
+ * ls -a command to see these files from your command line.
  *
  * Some config settings control this.
  * WP_SQLITE_OBJECT_CACHE_APCU, if true, enables cache acceleration with APCu RAM. This setting can be updated from the plugin's Settings page.
@@ -26,7 +26,7 @@
  *      /var/tmp/cache.sqlite puts the cache file outside the document root.
  * WP_CACHE_KEY_SALT, if present, is used as part of the cache file name, and as a prefix for APCu keys.
  * WP_SQLITE_OBJECT_CACHE_TIMEOUT is the SQLite timeout in place of 5000 milliseconds.
- * WP_SQLITE_OBJECT_CACHE_SERIALIZE, if true, requires the use of php serialize.
+ * WP_SQLITE_OBJECT_CACHE_SERIALIZE, if true, requires the use of php serialize, disabling igbinary.
  * WP_SQLITE_OBJECT_CACHE_JOURNAL_MODE is the SQLite journal mode in place of 'WAL'.
  *   It can be DELETE | TRUNCATE | PERSIST | MEMORY | WAL. See https://www.sqlite.org/pragma.html#pragma_journal_mode.
  * WP_SQLITE_OBJECT_CACHE_INTKEY_LENGTH is the number of digits for optimizing consecutive integer cache keys, default 6.
@@ -529,16 +529,10 @@ class WP_Object_Cache {
     $force_serialize    = defined( 'WP_SQLITE_OBJECT_CACHE_SERIALIZE' ) && WP_SQLITE_OBJECT_CACHE_SERIALIZE;
     $this->has_igbinary = function_exists( 'igbinary_serialize' ) && ! $force_serialize;
     $this->salt         = defined( 'WP_CACHE_KEY_SALT' )
-      ? preg_replace( '/[^-_A-Za-z0-9]/', '_', WP_CACHE_KEY_SALT )
-      : '';
-    if ( $this->apcu_active ) {
-      /* As unique as possible to avoid collisions with other instances on the same server. */
-      $this->apcusalt = ( ( '' !== $this->salt )
-          ? $this->salt
-          : substr( base64_encode( md5( $this->salt . $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT ) ),
-            0, 12 ) ) . '|';
-
-    }
+      ? WP_CACHE_KEY_SALT
+      : substr( base64_encode( md5( $this->salt . $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT ) ), 0, 12 );
+    $this->salt = preg_replace( '/[^-_A-Za-z0-9]/', '_', $this->salt );
+    $this->apcusalt = $this->salt . '|';
     $this->sqlite_path = $this->create_database_path();
 
     $this->checkpoint_freq = 4 * ( defined( 'WP_SQLITE_OBJECT_CACHE_CHECKPOINT_FREQ' )
@@ -817,8 +811,7 @@ class WP_Object_Cache {
       if ( ! file_exists( $this->sqlite_path ) ) {
         // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
         touch( $this->sqlite_path );
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
-        chmod( $this->sqlite_path, 0664 );
+        chmod( $this->sqlite_path, 0660 );
       }
     }
 
@@ -889,6 +882,8 @@ class WP_Object_Cache {
     /* does our table exist?  */
     $query = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND tbl_name = '$this->cache_table_name';";
     if ( 0 === $this->sqlite->querySingle( $query ) ) {
+      /* We need to create tables. */
+      $this->delete_legacy_files();
       /* later versions of SQLite3 have clustered primary keys, "WITHOUT ROWID" */
       $uses_rowid = version_compare( $this->sqlite_get_version(), '3.8.2' ) < 0;
       if ( $uses_rowid ) {
@@ -2858,11 +2853,38 @@ class WP_Object_Cache {
    *
    * Notice there are, possibly, multiple files used to hold sqlite data.
    *
+   * @param string|null $path SQLite file pathname, default the one in use.
+   *
    * @return Generator Name of one of the possible SQLite files.
    */
-  public function sqlite_files() {
-    foreach ( array( '', '-shm', '-wal', '-wal2' ) as $suffix ) {
-      yield $this->sqlite_path . $suffix;
+  public function sqlite_files( $path = null ) {
+    $path = null === $path ? $this->sqlite_path : $path;
+    foreach ( array( '', '-shm', '-wal', '-wal2', '-journal' ) as $suffix ) {
+      yield $path . $suffix;
+    }
+  }
+
+  /**
+   * Delete cache files that earlier versions kept in wp-content under a guessable name.
+   *
+   * Some web servers send those files to anyone who asks for them. This runs on every
+   * open because, after an update, PHP can keep running the old drop-in from opcache
+   * for a while, and that drop-in creates the files again.
+   *
+   * @return void
+   */
+  public function delete_legacy_files() {
+    if ( defined( 'WP_SQLITE_OBJECT_CACHE_DB_FILE' ) ) {
+      return;
+    }
+    foreach ( array( '', '-a' ) as $suffix ) {
+      $legacy = WP_CONTENT_DIR . '/.ht.object-cache.' . $suffix . '.sqlite';
+      if ( @file_exists( $legacy ) ) {
+        foreach ( $this->sqlite_files( $legacy ) as $file ) {
+          // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+          @unlink( $file );
+        }
+      }
     }
   }
 

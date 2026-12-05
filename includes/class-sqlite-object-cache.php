@@ -428,6 +428,8 @@ class SQLite_Object_Cache {
 
             $this->delete_sqlite_files();
             $result = $wp_filesystem->copy( $this->dropinfilesource, $this->dropinfiledest, true, FS_CHMOD_FILE );
+            /* Without this, PHP can keep running the old drop-in from opcache until it revalidates or restarts. */
+            wp_opcache_invalidate( $this->dropinfiledest, true );
             /**
              * Fires on cache enable event
              *
