@@ -4,7 +4,7 @@ Contributors: OllieJones
 Tags: cache, object cache, sqlite, performance, apcu
 Requires at least: 5.9
 Requires PHP: 5.6
-Tested up to: 7.1.3
+Tested up to: 7.2
 Version: 1.6.7
 Stable tag: 1.6.7
 License: GPLv2 or later
@@ -315,7 +315,7 @@ Please look for more questions and answers [here](https://www.plumislandmedia.ne
 
 = 1.6.7 =
 
-Eliminate a couple of race conditions, fix some bugs. Props to https://github.com/rubas
+Eliminate a couple of race conditions, fix some bugs, conceal .sqlite files more rigorously. Props to https://github.com/rubas
 
 = 1.6.6 =
 

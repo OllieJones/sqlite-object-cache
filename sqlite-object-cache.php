@@ -8,7 +8,7 @@
  * Author URI: https://github.com/OllieJones/
  * Requires at least: 5.9
  * Requires PHP: 5.6
- * Tested up to: 7.1.3
+ * Tested up to: 7.2
  * Text Domain: sqlite-object-cache
  * Domain Path: /languages/
  * License: GPLv2 or later

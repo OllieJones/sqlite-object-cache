@@ -10,7 +10,7 @@
  * License: GPLv2+
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Requires PHP: 5.6
- * Tested up to: 7.1.3
+ * Tested up to: 7.2
  * Stable tag: 1.6.7
  *
  * NOTE: This uses the file .../wp-content/.ht.object-cache.<token>.sqlite
@@ -24,7 +24,7 @@
  * WP_SQLITE_OBJECT_CACHE_APCU, if true, enables cache acceleration with APCu RAM. This setting can be updated from the plugin's Settings page.
  * WP_SQLITE_OBJECT_CACHE_DB_FILE, if defined, is the cache file path.
  *      /var/tmp/cache.sqlite puts the cache file outside the document root.
- * WP_CACHE_KEY_SALT, if present, is used as part of the cache file name, and as a prefix for APCu keys.
+ * WP_CACHE_KEY_SALT, if present, is used as part of the cache file name, and as a seed the for APCu key prefixes.
  * WP_SQLITE_OBJECT_CACHE_TIMEOUT is the SQLite timeout in place of 5000 milliseconds.
  * WP_SQLITE_OBJECT_CACHE_SERIALIZE, if true, requires the use of php serialize, disabling igbinary.
  * WP_SQLITE_OBJECT_CACHE_JOURNAL_MODE is the SQLite journal mode in place of 'WAL'.
@@ -492,7 +492,10 @@ class WP_Object_Cache {
    * @var bool
    */
   private $apcu_supported = false;
-  private $salt;
+  /**
+   * @var string The currently-in-use file prefix.
+   */
+  public $salt;
   /**
    * @var string The APCu prefix, ending with '|'.
    */
@@ -528,10 +531,17 @@ class WP_Object_Cache {
 
     $force_serialize    = defined( 'WP_SQLITE_OBJECT_CACHE_SERIALIZE' ) && WP_SQLITE_OBJECT_CACHE_SERIALIZE;
     $this->has_igbinary = function_exists( 'igbinary_serialize' ) && ! $force_serialize;
-    $this->salt         = defined( 'WP_CACHE_KEY_SALT' )
-      ? WP_CACHE_KEY_SALT
-      : preg_replace( '/[^-_A-Za-z0-9]/', '_', substr( base64_encode( md5( $this->salt . $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT ) ), 0, 12 ) );
-    $this->apcusalt = $this->salt . '|';
+    $this->salt = defined( 'WP_SQLITE_OBJECT_CACHE_SALT' )
+      ? WP_SQLITE_OBJECT_CACHE_SALT
+      : ( defined ( 'WP_CACHE_KEY_SALT' )
+        ? WP_CACHE_KEY_SALT
+        : preg_replace( '/[^-_A-Za-z0-9]/', '_', substr( base64_encode( md5( $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT ) ), 0, 12 ) )
+      );
+    $this->apcusalt = defined( 'WP_SQLITE_OBJECT_CACHE_APCUSALT' )
+      ? WP_SQLITE_OBJECT_CACHE_APCUSALT
+      : preg_replace( '/[^-_A-Za-z0-9]/', '_', substr( base64_encode( md5( $this->salt . $table_prefix . DB_HOST . DB_USER . DB_NAME ) ), 0, strlen( $this->salt )  ) );
+
+    $this->apcusalt = $this->apcusalt . '|';
     $this->sqlite_path = $this->create_database_path();
 
     $this->checkpoint_freq = 4 * ( defined( 'WP_SQLITE_OBJECT_CACHE_CHECKPOINT_FREQ' )
@@ -1815,7 +1825,7 @@ class WP_Object_Cache {
    *
    * @return bool True if written, false if $only_if_absent and the name exists.
    */
-  private function put_by_name( $name, $data, $expire, bool $only_if_absent = false ) {
+  private function put_by_name( $name, $data, $expire, $only_if_absent = false ) {
     $exception  = null;
     $expires    = $expire ?: $this->noexpire_timestamp_offset;
     $retries    = $this->retries;

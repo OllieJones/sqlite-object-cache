@@ -5,15 +5,15 @@ Author: Oliver Jones
 **Tags:** cache, object cache, sqlite, performance, apcu \
 **Requires at least:** 5.9 \
 **Requires PHP:** 5.6 \
-**Tested up to:** 7.1.3 \
-Version: 1.6.7
+**Tested up to:** 7.2 \
+Version: 1.6.7 \
 **Stable tag:** 1.6.7 \
 **License:** GPLv2 or later \
 **License URI:** http://www.gnu.org/licenses/gpl-2.0.html \
 Github Plugin URI: https://github.com/OllieJones/sqlite-object-cache \
 Primary Branch: trunk \
 Text Domain: sqlite-object-cache \
-Domain Path: /languages/ \
+Domain Path: /languages/ ]
 **Donate link:** https://github.com/sponsors/OllieJones \
 
 A fast persistent object cache backend for the rest of us, powered by SQLite and accelerated by APCu
@@ -310,7 +310,7 @@ Please look for more questions and answers [here](https://www.plumislandmedia.ne
 
 ### 1. Settings panel. Access it with Settings > Object Cache.
 
-[missing image]
+![Settings panel. Access it with Settings > Object Cache.](https://ps.w.org/sqlite-object-cache/assets/screenshot-1.png)
 
 ### 2. Performance statistics panel.
 
@@ -322,7 +322,7 @@ Please look for more questions and answers [here](https://www.plumislandmedia.ne
 
 ### 1.6.7
 
-Eliminate a couple of race conditions, fix some bugs. Props to https://github.com/rubas .
+Eliminate a couple of race conditions, fix some bugs, conceal .sqlite files more rigorously. Props to https://github.com/rubas
 
 ### 1.6.6
 

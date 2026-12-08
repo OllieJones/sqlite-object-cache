@@ -152,7 +152,10 @@ class SQLite_Object_Cache {
             } );
         }
 
-        add_action( 'admin_init', array( $this, 'maybe_update_dropin' ) );
+        add_action( 'admin_init', function () {
+            $this->maybe_update_dropin();
+            $this->maybe_add_hash_config_settings();
+        } );
 
         /* Ensure nothing is cached after software upgrades. */
         add_action( 'upgrader_process_complete', function () {
@@ -254,8 +257,11 @@ class SQLite_Object_Cache {
 
         $this->sync_apcu_global_to_option( true );
         if ( true === $this->has_sqlite() ) {
-            add_action( 'shutdown', array( $this, 'update_dropin' ) );
-            add_action( 'shutdown', array( $this, 'delete_all_transients_from_db' ) );
+            add_action( 'shutdown', function () {
+                $this->update_dropin();
+                $this->delete_all_transients_from_db();
+                $this->maybe_add_hash_config_settings();
+            } );
         }
     }
 
@@ -484,12 +490,16 @@ class SQLite_Object_Cache {
      */
     public function on_deactivation( $plugin ) {
 
-        wp_cache_flush();
+        add_action( 'shutdown', function () {
 
-        wp_unschedule_hook( self::CLEAN_EVENT_HOOK );
-        $this->delete_sqlite_files();
-        $this->delete_dropin();
-        $this->delete_all_transients_from_db();
+            wp_cache_flush();
+
+            wp_unschedule_hook( self::CLEAN_EVENT_HOOK );
+            $this->remove_hash_config_settings();
+            $this->delete_sqlite_files();
+            $this->delete_dropin();
+            $this->delete_all_transients_from_db();
+        }, 999,0 );
     }
 
     private function delete_sqlite_files() {
@@ -736,4 +746,44 @@ class SQLite_Object_Cache {
         <?php
     }
 
+    private function remove_hash_config_settings() {
+        SQLite_Object_Cache_File::update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_SALT', null );
+        SQLite_Object_Cache_File::update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_APCUSALT', null );
+
+    }
+
+    /**
+     * This function sets the wp_config variables WP_SQLITE_OBJECT_CACHE_SALT and
+     * WP_SQLITE_OBJECT_CACHE_APCUSALT.
+     *
+     * It uses the WP_CACHE_KEY_SALT setting. If that setting exists, it was set by the site
+     * administrator as a global cache salt. If that setting doesn't exist, this creates one with
+     * just under 48 bits of entropy, based on the configuration.
+     *
+     * It then creates a separate salt for the APCU. That salt depends on the table prefix and database name.
+     *
+     * This code MUST match the code in the ctor for the drop-in. The point is to avoid recomputing all these hashes for
+     * every page view.
+     *
+     * @return void
+     * @throws Exception
+     */
+    private function maybe_add_hash_config_settings() {
+        global $table_prefix;
+        $salt = defined( 'WP_SQLITE_OBJECT_CACHE_SALT' )
+                ? WP_SQLITE_OBJECT_CACHE_SALT
+                : ( defined( 'WP_CACHE_KEY_SALT' )
+                        ? WP_CACHE_KEY_SALT
+                        : preg_replace( '/[^-_A-Za-z0-9]/', '_', substr( base64_encode( md5( $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT ) ), 0, 12 ) )
+                );
+        if ( ! defined( 'WP_SQLITE_OBJECT_CACHE_SALT' ) || WP_SQLITE_OBJECT_CACHE_SALT !== $salt ) {
+            SQLite_Object_Cache_File::update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_SALT', $salt );
+        }
+        $apcusalt = defined( 'WP_SQLITE_OBJECT_CACHE_APCUSALT' )
+                ? WP_SQLITE_OBJECT_CACHE_APCUSALT
+                : preg_replace( '/[^-_A-Za-z0-9]/', '_', substr( base64_encode( md5( $salt . $table_prefix . DB_HOST . DB_USER . DB_NAME ) ), 0, strlen( $salt ) ) );
+        if ( ! defined( 'WP_SQLITE_OBJECT_CACHE_APCUSALT' ) || WP_SQLITE_OBJECT_CACHE_APCUSALT !== $apcusalt ) {
+            SQLite_Object_Cache_File::update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_APCUSALT', $apcusalt );
+        }
+    }
 }
