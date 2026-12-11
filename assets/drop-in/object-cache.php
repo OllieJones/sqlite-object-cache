@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: SQLite Object Cache (Drop-in)
- * Version: 1.6.7
+ * Version: 1.7.0
  * Note: This Version number must match the one in SQLite_Object_Cache::_construct.
  * Plugin URI: https://wordpress.org/plugins/sqlite-object-cache/
  * Description: A persistent object cache backend powered by SQLite3.
@@ -11,7 +11,7 @@
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Requires PHP: 5.6
  * Tested up to: 7.2
- * Stable tag: 1.6.7
+ * Stable tag: 1.7.0
  *
  * NOTE: This uses the file .../wp-content/.ht.object-cache.<token>.sqlite
  * and the associated files ending in -shm and -wal to hold cached data.
@@ -101,7 +101,7 @@ class WP_Object_Cache {
   const TRANSACTION_SIZE_LIMIT = 64;
   const CHECKPOINT_FREQ = 2000;
 
-  private $dropin_version = '1.6.7';
+  private $dropin_version = '1.7.0';
   /** @var bool True if a transaction is active. */
   private $transaction_active = false;
   /** Path to SQLite file.  @var string */
@@ -534,12 +534,12 @@ class WP_Object_Cache {
     $this->salt = defined( 'WP_SQLITE_OBJECT_CACHE_SALT' )
       ? WP_SQLITE_OBJECT_CACHE_SALT
       : ( defined ( 'WP_CACHE_KEY_SALT' )
-        ? WP_CACHE_KEY_SALT
-        : preg_replace( '/[^-_A-Za-z0-9]/', '_', substr( base64_encode( md5( $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT ) ), 0, 12 ) )
+        ? $this->get_filesafe_string( WP_CACHE_KEY_SALT )
+        : $this->get_filesafe_hash( $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT , 12 )
       );
     $this->apcusalt = defined( 'WP_SQLITE_OBJECT_CACHE_APCUSALT' )
-      ? WP_SQLITE_OBJECT_CACHE_APCUSALT
-      : preg_replace( '/[^-_A-Za-z0-9]/', '_', substr( base64_encode( md5( $this->salt . $table_prefix . DB_HOST . DB_USER . DB_NAME ) ), 0, strlen( $this->salt )  ) );
+      ? $this->get_filesafe_string( WP_SQLITE_OBJECT_CACHE_APCUSALT )
+      : $this->get_filesafe_hash(  $this->salt . $table_prefix . DB_HOST . DB_USER . DB_NAME, strlen( $this->salt ) );
 
     $this->apcusalt = $this->apcusalt . '|';
     $this->sqlite_path = $this->create_database_path();
@@ -686,31 +686,61 @@ class WP_Object_Cache {
   }
 
   /**
+   * Returns a filename-safe hash.
+   *
+   * @param string $source The string to hash.
+   * @param integer $length The desired length of the result.
+   *
+   * @return string The hash.
+   */
+  public function get_filesafe_hash ( $source, $length ) {
+    return substr( $this->get_filesafe_string( base64_encode( md5( $source ) ) ), 0, $length );
+  }
+
+  /**
+   * Returns a filename-safe version of a strting.
+   *
+   * @param string $source Input text string.
+   *
+   * @return string Input with non-filename-safe characters changed to underscores.
+   */
+  public function get_filesafe_string( $source ) {
+    return preg_replace( '/[^-_A-Za-z0-9]/', '_', $source );
+  }
+
+  /**
    * Create the pathname for the sqlite database.
    *
    * This is based on WP_SQLITE_OBJECT_CACHE_DB_FILE, WP_CACHE_KEY_SALT,
    * and whether igbinary is available.
-   * It may have -wal and -shm appended to it by the SQLite engine.
+   * It may have -wal, -wal2, -journal, or -shm appended to it by the SQLite engine.
+   *
+   * We need to name the file so we don't get file name collisions when creating snapshots
+   * (for staging or other purposes) under the same web root. Hence, some of this complexity.
    *
    * @return string Full filesystem pathname for SQLite database.
    */
   private function create_database_path() {
+    global $table_prefix;
 
-    $result = defined( 'WP_SQLITE_OBJECT_CACHE_DB_FILE' )
-      ? WP_SQLITE_OBJECT_CACHE_DB_FILE
-      : WP_CONTENT_DIR . '/' . self::SQLITE_FILENAME;
+    if ( defined( 'WP_SQLITE_OBJECT_CACHE_DB_FILE' ) ) {
+      $result  = WP_SQLITE_OBJECT_CACHE_DB_FILE;
+      /* If the db file is on some path outside the web root, disambiguate it. */
+      $filesalt = $this->salt . '-' . $this->get_filesafe_hash( $table_prefix . DB_HOST . DB_USER . DB_NAME , 8 );
+    } else {
+      $result =  WP_CONTENT_DIR . '/' . self::SQLITE_FILENAME;
+      $filesalt = $this->salt;
+    }
+    $filesalt .= $this->has_igbinary ? '' : '-a';
 
-    $salt = $this->salt;
-    $salt .= $this->has_igbinary ? '' : '-a';
-
-    if ( strlen( $salt ) > 0 ) {
+    if ( strlen( $filesalt ) > 0 ) {
       $splits = explode( '.', $result );
       if ( count( $splits ) >= 2 && 'sqlite' === $splits [ count( $splits ) - 1 ] ) {
-        $splits[ count( $splits ) - 1 ] = $salt;
+        $splits[ count( $splits ) - 1 ] = $filesalt;
         $splits []                      = 'sqlite';
         $result                         = implode( '.', $splits );
       } else {
-        $result .= '.' . $salt . '.sqlite';
+        $result .= '.' . $filesalt . '.sqlite';
       }
     }
 

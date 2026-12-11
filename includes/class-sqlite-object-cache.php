@@ -114,7 +114,7 @@ class SQLite_Object_Cache {
      * @param string $file File constructor.
      * @param string $version Plugin version.
      */
-    public function __construct( $file = '', $version = '1.6.7' ) {
+    public function __construct( $file = '', $version = '1.7.0' ) {
         $this->_version = $version;
         $this->_token   = 'sqlite_object_cache';
 
@@ -770,18 +770,22 @@ class SQLite_Object_Cache {
      */
     private function maybe_add_hash_config_settings() {
         global $table_prefix;
+        global $wp_object_cache;
+        if ( ! method_exists($wp_object_cache, 'get_filesafe_hash') || ! method_exists($wp_object_cache, 'get_filesafe_string')) {
+            return;
+        }
         $salt = defined( 'WP_SQLITE_OBJECT_CACHE_SALT' )
                 ? WP_SQLITE_OBJECT_CACHE_SALT
                 : ( defined( 'WP_CACHE_KEY_SALT' )
-                        ? WP_CACHE_KEY_SALT
-                        : preg_replace( '/[^-_A-Za-z0-9]/', '_', substr( base64_encode( md5( $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT ) ), 0, 12 ) )
+                        ? $wp_object_cache->get_filesafe_string ( WP_CACHE_KEY_SALT )
+                        : $wp_object_cache->get_filesafe_hash(  $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT, 12 )
                 );
         if ( ! defined( 'WP_SQLITE_OBJECT_CACHE_SALT' ) || WP_SQLITE_OBJECT_CACHE_SALT !== $salt ) {
             SQLite_Object_Cache_File::update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_SALT', $salt );
         }
         $apcusalt = defined( 'WP_SQLITE_OBJECT_CACHE_APCUSALT' )
-                ? WP_SQLITE_OBJECT_CACHE_APCUSALT
-                : preg_replace( '/[^-_A-Za-z0-9]/', '_', substr( base64_encode( md5( $salt . $table_prefix . DB_HOST . DB_USER . DB_NAME ) ), 0, strlen( $salt ) ) );
+                ? $wp_object_cache->get_filesafe_string ( WP_SQLITE_OBJECT_CACHE_APCUSALT )
+                : $wp_object_cache->get_filesafe_hash(  $salt . $table_prefix . DB_HOST . DB_USER . DB_NAME , strlen( $salt ) );
         if ( ! defined( 'WP_SQLITE_OBJECT_CACHE_APCUSALT' ) || WP_SQLITE_OBJECT_CACHE_APCUSALT !== $apcusalt ) {
             SQLite_Object_Cache_File::update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_APCUSALT', $apcusalt );
         }

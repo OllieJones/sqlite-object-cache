@@ -5,8 +5,8 @@ Tags: cache, object cache, sqlite, performance, apcu
 Requires at least: 5.9
 Requires PHP: 5.6
 Tested up to: 7.2
-Version: 1.6.7
-Stable tag: 1.6.7
+Version: 1.7.0
+Stable tag: 1.7.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 Github Plugin URI: https://github.com/OllieJones/sqlite-object-cache
@@ -244,15 +244,15 @@ On Linux and other UNIX-derived operating systems, you must give the command `ls
 
 Putting your .sqlite files outside your site's document root is good security practice. This is how you do it. If you define the constant `WP_SQLITE_OBJECT_CACHE_DB_FILE` in `wp_config.php` the plugin uses that for sqlite's file pathname instead. For example, if `wp-config.php` contains this line
 
-`define( 'WP_SQLITE_OBJECT_CACHE_DB_FILE', '/tmp/mysite-object-cache.sqlite' );`
+`define( 'WP_SQLITE_OBJECT_CACHE_DB_FILE', '/var/tmp/mysite-object-cache.sqlite' );`
 
-your object cache data goes into the `/tmp` folder in a file named `mysite-object-cache.sqlite`.
+your object cache data goes into the `/var/tmp` folder in a file named `mysite-object-cache.xxxx-yyyy.sqlite`. But, *beware*, if your web server runs in its own [Linux namespace](https://en.wikipedia.org/wiki/Linux_namespace) you must disable its [PrivateTmp](https://linux-audit.com/systemd/settings/units/privatetmp/) setting, or WP-CLI operations will not use or update the canche file in the `/tmp/` or `/var/tmp/` folder.
 
 You can also define `WP_CACHE_KEY_SALT` to be a hard-to-guess text string. Continuing the example, this line
 
 `define( 'WP_CACHE_KEY_SALT', 'qrstuv' );`
 
-causes your object cache data to go into the `/tmp` folder in a file named `mysite-object-cache.qrstuv.sqlite`.
+causes your object cache data to go into the `/tmp` folder in a file named `mysite-object-cache.qrstuv-abc123.sqlite`.
 
 = Can this plugin use SQLite memory-mapped I/O?
 
@@ -313,6 +313,10 @@ Please look for more questions and answers [here](https://www.plumislandmedia.ne
 
 == Changelog ==
 
+= 1.7.0 =
+
+Trackable version bump.
+
 = 1.6.7 =
 
 Eliminate a couple of race conditions, fix some bugs, conceal .sqlite files more rigorously. Props to https://github.com/rubas
@@ -325,33 +329,6 @@ Avoid functions requiring WordPress to be initialized when handling cache initia
 
 * Support plugins that use set_transient or other cache operations in their destructors.
 
-= 1.6.4 =
-
-* Set the permissions of SQLite's files (including the -wal and -shm files) to group-writeable to make WL-CLI more convenient.
-* Handle incrementing and decrementing expiring cache entries correctly, and handle expiration around runtime flush correctly.
-* Selectively flush the APCu cache upon wp_flush_cache_group.
-* Improve the cache key display on the statistics tab.
-
-= 1.6.3 =
-
-A race condition caused expired cache entries to be copied to APCu incorrectly sometimes. This is corrected. Props to @pobrehablador for finding this defect.
-
-= 1.6.2 =
-
-* Use PRAGMA wal_checkpoint(TRUNCATE) sometimes to avoid excessively large re-used WAL files.
-* Checkpoint more frequently.
-* Health check for OPcache (not APCu) saturation.
-
-= 1.6.1 =
-
-* Add an optional Flush Object Cache button to the admin bar. Props to Nick Chomey.
-* Fix a defect in testing for writability of the .sqlite files. Props to @powerkiki: Adrien Crivelli.
-
-= 1.6.0 =
-
-* Multisite: put the settings and statistics panels on the main site only.
-
-
 == Upgrade Notice ==
 
-Fix race conditions and other bugs.
+Fix race conditions and other bugs. Make .sqlite file names harder to guess, slowing exfiltration attempts.

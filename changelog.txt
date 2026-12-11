@@ -1,3 +1,25 @@
+= 1.6.4 =
+
+* Set the permissions of SQLite's files (including the -wal and -shm files) to group-writeable to make WL-CLI more convenient.
+* Handle incrementing and decrementing expiring cache entries correctly, and handle expiration around runtime flush correctly.
+* Selectively flush the APCu cache upon wp_flush_cache_group.
+* Improve the cache key display on the statistics tab.
+
+= 1.6.3 =
+
+A race condition caused expired cache entries to be copied to APCu incorrectly sometimes. This is corrected. Props to @pobrehablador for finding this defect.
+
+= 1.6.2 =
+
+* Use PRAGMA wal_checkpoint(TRUNCATE) sometimes to avoid excessively large re-used WAL files.
+* Checkpoint more frequently.
+* Health check for OPcache (not APCu) saturation.
+
+= 1.6.1 =
+
+* Add an optional Flush Object Cache button to the admin bar. Props to Nick Chomey.
+* Fix a defect in testing for writability of the .sqlite files. Props to @powerkiki: Adrien Crivelli.
+
 = 1.6.0 =
 
 * Multisite: put the settings and statistics panels on the main site only.
