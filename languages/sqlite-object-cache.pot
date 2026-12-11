@@ -2,35 +2,40 @@
 # This file is distributed under the GPLv2 or later.
 msgid ""
 msgstr ""
-"Project-Id-Version: SQLite Object Cache 1.6.7\n"
-"Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/sqlite-object-cache\n"
-"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
-"Language-Team: LANGUAGE <LL@li.org>\n"
-"MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-11-08T00:17:22+00:00\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"X-Generator: WP-CLI 2.9.0\n"
+"POT-Creation-Date: 2026-12-11T18:48:20+00:00\n"
+"Project-Id-Version: SQLite Object Cache 1.7.0\n"
+"Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/sqlite-object-cache\n"
 "X-Domain: sqlite-object-cache\n"
+"X-Generator: WP-CLI 3.0.1\n"
 
 #. Plugin Name of the plugin
+#: sqlite-object-cache.php:3
 msgid "SQLite Object Cache"
 msgstr ""
 
 #. Plugin URI of the plugin
+#: sqlite-object-cache.php:5
 msgid "https://github.com/OllieJones/sqlite-object-cache"
 msgstr ""
 
 #. Description of the plugin
+#: sqlite-object-cache.php:6
 msgid "A persistent object cache backend powered by SQLite3."
 msgstr ""
 
 #. Author of the plugin
+#: sqlite-object-cache.php:7
 msgid "Oliver Jones"
 msgstr ""
 
 #. Author URI of the plugin
+#: sqlite-object-cache.php:8
 msgid "https://github.com/OllieJones/"
 msgstr ""
 
@@ -133,7 +138,7 @@ msgid "Check to enable the use of php's APCu cache to improve performance."
 msgstr ""
 
 #: includes/class-sqlite-object-cache-settings.php:284
-#: includes/class-sqlite-object-cache-settings.php:541
+#: includes/class-sqlite-object-cache-settings.php:542
 #: includes/lib/class-sqlite-object-cache-statistics.php:627
 msgid "Statistics"
 msgstr ""
@@ -142,148 +147,150 @@ msgstr ""
 msgid "Reset Statistics"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:458
-#: includes/class-sqlite-object-cache-settings.php:761
+#: includes/class-sqlite-object-cache-settings.php:459
+#: includes/class-sqlite-object-cache-settings.php:762
 msgid "SQLite Persistent Object Cache"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:459
+#: includes/class-sqlite-object-cache-settings.php:460
 msgid "Object Cache"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:484
+#: includes/class-sqlite-object-cache-settings.php:485
 msgid "Server configuration problem"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:488
+#: includes/class-sqlite-object-cache-settings.php:489
 msgid "The SQLite Persistent Object Cache plugin requires php's SQLite3 extension."
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:489
+#: includes/class-sqlite-object-cache-settings.php:490
 msgid "That extension is not installed in your server, so the plugin cannot work."
 msgstr ""
 
 #. translators: 1 actual SQLite version. 2 required SQLite version)
-#: includes/class-sqlite-object-cache-settings.php:496
-#: includes/class-sqlite-object-cache.php:276
+#: includes/class-sqlite-object-cache-settings.php:497
+#: includes/class-sqlite-object-cache.php:282
+#, php-format
 msgid "You cannot use the SQLite Object Cache plugin. Your server only offers SQLite3 version %1$s, but at least %2$s is required."
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:535
-#: includes/class-sqlite-object-cache-settings.php:539
-#: includes/class-sqlite-object-cache-settings.php:926
+#: includes/class-sqlite-object-cache-settings.php:536
+#: includes/class-sqlite-object-cache-settings.php:540
+#: includes/class-sqlite-object-cache-settings.php:897
 msgid "Settings"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:642
+#: includes/class-sqlite-object-cache-settings.php:643
 msgid "For support please"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:643
-#: includes/class-sqlite-object-cache-settings.php:645
+#: includes/class-sqlite-object-cache-settings.php:644
+#: includes/class-sqlite-object-cache-settings.php:646
 msgid "click here"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:644
+#: includes/class-sqlite-object-cache-settings.php:645
 msgid "To rate this plugin please"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:646
+#: includes/class-sqlite-object-cache-settings.php:647
 msgid "Your feedback helps make it better, faster, and more useful"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:653
+#: includes/class-sqlite-object-cache-settings.php:654
 msgid "You can use WP-CLI to configure this plugin. Please type"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:655
+#: includes/class-sqlite-object-cache-settings.php:656
 msgid "into your shell for details"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:662
-msgid "On your site you can use php's"
-msgstr ""
-
 #: includes/class-sqlite-object-cache-settings.php:663
-#: includes/class-sqlite-object-cache-settings.php:671
-#: includes/class-sqlite-object-cache-settings.php:679
-msgid "APCu User Cache"
+msgid "On your site you can use php's"
 msgstr ""
 
 #: includes/class-sqlite-object-cache-settings.php:664
 #: includes/class-sqlite-object-cache-settings.php:672
-msgid "to improve the performance of this SQLite Object Cache. "
+#: includes/class-sqlite-object-cache-settings.php:680
+msgid "APCu User Cache"
 msgstr ""
 
 #: includes/class-sqlite-object-cache-settings.php:665
+#: includes/class-sqlite-object-cache-settings.php:673
+msgid "to improve the performance of this SQLite Object Cache. "
+msgstr ""
+
+#: includes/class-sqlite-object-cache-settings.php:666
 msgid "To enable APCu caching please check the \"Use APCu\" box."
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:670
+#: includes/class-sqlite-object-cache-settings.php:671
 msgid "You are using php's"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:673
+#: includes/class-sqlite-object-cache-settings.php:674
 msgid "To disable APCu caching please uncheck the \"Use APCu\" box."
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:678
+#: includes/class-sqlite-object-cache-settings.php:679
 msgid "This object cache performs better when used with php's"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:680
+#: includes/class-sqlite-object-cache-settings.php:681
 msgid "extension. "
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:681
+#: includes/class-sqlite-object-cache-settings.php:682
 msgid "However, it is not available on your server."
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:682
+#: includes/class-sqlite-object-cache-settings.php:683
 msgid "It may be possible for you or your hosting service to install it."
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:698
-#: includes/class-sqlite-object-cache-settings.php:704
+#: includes/class-sqlite-object-cache-settings.php:699
+#: includes/class-sqlite-object-cache-settings.php:705
 #: includes/cli.php:41
 msgid "unavailable"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:700
+#: includes/class-sqlite-object-cache-settings.php:701
 #: includes/cli.php:43
 msgid "(disabled by WP_SQLITE_OBJECT_CACHE_SERIALIZE)"
 msgstr ""
 
 #. translators: 1: version for sqlite   2: version for php  3: webserver version 4: version for plugin  5: igbinary  6:APCu  7:WordPress
-#: includes/class-sqlite-object-cache-settings.php:715
+#: includes/class-sqlite-object-cache-settings.php:716
+#, php-format
 msgid "Versions: WordPress: %7$s  SQLite: %1$s  php: %2$s  Server: %3$s Plugin: %4$s  APCu: %6$s  igbinary: %5$s."
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:763
+#: includes/class-sqlite-object-cache-settings.php:764
 msgid "Save Settings"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:789
+#: includes/class-sqlite-object-cache-settings.php:790
 msgid "Help"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:897
+#: includes/class-sqlite-object-cache-settings.php:868
 msgid "Configuration"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:910
+#: includes/class-sqlite-object-cache-settings.php:881
 msgid "Versions"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:978
+#: includes/class-sqlite-object-cache-settings.php:949
 msgid "APCu utilization"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:987
+#: includes/class-sqlite-object-cache-settings.php:958
 msgid "APCu info"
 msgstr ""
 
-#: includes/class-sqlite-object-cache-settings.php:1001
+#: includes/class-sqlite-object-cache-settings.php:972
 msgid "SQLite utilization"
 msgstr ""
 
@@ -291,94 +298,101 @@ msgstr ""
 msgid "Flushed the SQLite Object Cache successfully after a software installation or upgrade."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:269
+#: includes/class-sqlite-object-cache.php:275
 msgid "You cannot use the SQLite Object Cache plugin. Your server does not have php's SQLite3 extension installed."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:310
+#: includes/class-sqlite-object-cache.php:316
 msgid "Could not initialize filesystem."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:316
+#: includes/class-sqlite-object-cache.php:322
 msgid "Object cache drop-in file doesn’t exist."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:320
+#: includes/class-sqlite-object-cache.php:326
 msgid "Test file exists, but couldn’t be deleted."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:324
+#: includes/class-sqlite-object-cache.php:330
 msgid "Content directory is not writable."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:328
+#: includes/class-sqlite-object-cache.php:334
 msgid "Failed to copy test file."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:332
+#: includes/class-sqlite-object-cache.php:338
 msgid "Copied test file doesn’t exist."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:338
+#: includes/class-sqlite-object-cache.php:344
 msgid "Couldn’t verify test file contents."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:342
+#: includes/class-sqlite-object-cache.php:348
 msgid "Copied test file couldn’t be deleted."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:656
+#: includes/class-sqlite-object-cache.php:668
 msgid "Flush Object Cache"
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:659
+#: includes/class-sqlite-object-cache.php:671
 msgid "Delete all object cache entries now, including all transients."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:682
+#: includes/class-sqlite-object-cache.php:694
 msgid "You do not have permission to flush the object cache."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:687
+#: includes/class-sqlite-object-cache.php:699
 msgid "Cache flush is only available on the main site."
 msgstr ""
 
-#: includes/class-sqlite-object-cache.php:732
+#: includes/class-sqlite-object-cache.php:744
 msgid "SQLite Object Cache flushed successfully."
 msgstr ""
 
 #. translators: 1: version for sqlite  2: version for plugin  3: igbinary  --- for WP-CLI
 #: includes/cli.php:48
+#, php-format
 msgid "Versions: Plugin: %2$s  SQLite: %1$s  igbinary: %3$s."
 msgstr ""
 
 #. translators: 1: size of .sqlite database file in MiB. --- for WP-CLI
 #: includes/cli.php:86
+#, php-format
 msgid "SQLite File Size Total: %sMiB"
 msgstr ""
 
 #. translators: 1: size of .sqlite database file free space in MiB. --- for WP-CLI
 #: includes/cli.php:88
+#, php-format
 msgid "Free: %sMiB"
 msgstr ""
 
 #. translators: 1: size of memory mapped segment  in MiB. --- for WP-CLI
 #: includes/cli.php:92
+#, php-format
 msgid "Memory Mapped Segment Size: %sMiB"
 msgstr ""
 
 #. translators: 1: size of cached items in MiB. --- for WP-CLI
 #: includes/cli.php:115
+#, php-format
 msgid "Cached Data Size %sMiB"
 msgstr ""
 
 #. translators: 1: number of cached items. --- for WP-CLI
 #: includes/cli.php:119
+#, php-format
 msgid "Item Count: %s"
 msgstr ""
 
 #. translators:  1 start time   2 end time both in localized format. --- for WP-CLI
 #: includes/cli.php:124
+#, php-format
 msgid "Expirations: %1$s to %2$s."
 msgstr ""
 
@@ -388,16 +402,19 @@ msgstr ""
 
 #. translators: 1: new target cache size  --- for WP-CLI
 #: includes/cli.php:154
+#, php-format
 msgid "Target cache size unchanged at %1$sMiB"
 msgstr ""
 
 #. translators: 1: new target cache size  2:former target cache size
 #: includes/cli.php:159
+#, php-format
 msgid "Target cache size changed from %2$sMiB to %1$sMiB"
 msgstr ""
 
 #. translators: 1:  target cache size
 #: includes/cli.php:167
+#, php-format
 msgid "Target cache size is %1$sMiB"
 msgstr ""
 
@@ -407,16 +424,19 @@ msgstr ""
 
 #. translators: 1: new sample rate 0-100   --- for WP-CLI
 #: includes/cli.php:203
+#, php-format
 msgid "Performance measurement sample rate unchanged at %1$s%%"
 msgstr ""
 
 #. translators: 1: new rate   2:former rate --- for WP-CLI
 #: includes/cli.php:208
+#, php-format
 msgid "Performance measurement sample rate changed from %2$s%% to %1$s%%"
 msgstr ""
 
 #. translators: 1:  sample rate --- for WP-CLI
 #: includes/cli.php:219
+#, php-format
 msgid "Performance measurement sample rate is %1$s%%"
 msgstr ""
 
@@ -426,31 +446,37 @@ msgstr ""
 
 #. translators: 1: retention time  --- for WP-CLI
 #: includes/cli.php:248
+#, php-format
 msgid "Performance measurement retention unchanged at %1$shr"
 msgstr ""
 
 #. translators: 1: new retention time   2:former time  --- for WP-CLI
 #: includes/cli.php:253
+#, php-format
 msgid "Performance measurement retention changed from %2$shr to %1$shr"
 msgstr ""
 
 #. translators: 1: retention time  --- for WP-CLI
 #: includes/cli.php:263
+#, php-format
 msgid "Performance measurement retention is %1$shr"
 msgstr ""
 
 #. translators: 1: size of cache --- For WP-CLI
 #: includes/cli.php:323
+#, php-format
 msgid "Cache contains %1$01.1fMiB, no cleanup performed"
 msgstr ""
 
 #. translators: 1: size removed  2: size remaining
 #: includes/cli.php:337
+#, php-format
 msgid "%1$01.1fMiB of expired items removed from cache, leaving %2$01.1fMiB"
 msgstr ""
 
 #. translators: 1: size removed  2: size remaining  --- For WP-CLI
 #: includes/cli.php:354
+#, php-format
 msgid "%1$01.1fMiB of least recently updated items removed from cache, leaving %2$01.1fMiB"
 msgstr ""
 
@@ -468,11 +494,13 @@ msgstr ""
 
 #. Translators: 1: number of megabytes. 2: percent full
 #: includes/lib/class-sqlite-object-cache-opcache.php:208
+#, php-format
 msgid "%1$d megabytes are allocated to PHP's opcode cache. It is %2$d%% full."
 msgstr ""
 
 #. Translators: 1: number of megabytes
 #: includes/lib/class-sqlite-object-cache-opcache.php:212
+#, php-format
 msgid "%1$d megabytes are allocated to PHP's opcode cache. It is full."
 msgstr ""
 
@@ -483,21 +511,25 @@ msgstr ""
 
 #. translators: 1: a number of megabytes. Notice that this should not have any suffix, like MB, appended to it.
 #: includes/lib/class-sqlite-object-cache-opcache.php:225
+#, php-format
 msgid "Ask your hosting provider to increase the opcache.memory_consumption directive in php.ini, setting it to at least %1$d."
 msgstr ""
 
 #. Translators: 1: number of megabytes. 2: percent full
 #: includes/lib/class-sqlite-object-cache-opcache.php:231
+#, php-format
 msgid "%1$d megabytes are allocated to the opcode cache's strings buffer. It is %2$d%% full."
 msgstr ""
 
 #. Translators: 1: number of megabytes
 #: includes/lib/class-sqlite-object-cache-opcache.php:235
+#, php-format
 msgid "%1$d megabytes are allocated to the opcode cache's strings buffer. It is full."
 msgstr ""
 
 #. translators: 1: a number of megabytes. Notice that this should not have any suffix, like MB, appended to it.
 #: includes/lib/class-sqlite-object-cache-opcache.php:249
+#, php-format
 msgid "Ask your hosting provider to increase the opcache.interned_strings_buffer directive in php.ini, setting it to at least %1$d."
 msgstr ""
 
@@ -599,6 +631,7 @@ msgstr ""
 
 #. translators:  1 start time   2 end time both in localized format
 #: includes/lib/class-sqlite-object-cache-statistics.php:383
+#, php-format
 msgid "From %1$s to %2$s."
 msgstr ""
 
@@ -620,6 +653,7 @@ msgstr ""
 
 #. translators: 1: a percentage
 #: includes/lib/class-sqlite-object-cache-statistics.php:440
+#, php-format
 msgid "The plugin is capturing a random sample of %s%% of requests. It is possible no samples have yet been captured."
 msgstr ""
 
@@ -654,6 +688,7 @@ msgstr ""
 
 #. translators: 1 a localized number of cache items.
 #: includes/lib/class-sqlite-object-cache-statistics.php:546
+#, php-format
 msgid "Only showing sizes for the first %1$s cache items."
 msgstr ""
 
@@ -663,6 +698,7 @@ msgstr ""
 
 #. translators:  1 start time   2 end time both in localized format
 #: includes/lib/class-sqlite-object-cache-statistics.php:561
+#, php-format
 msgid "Expirations from %1$s to %2$s."
 msgstr ""
 

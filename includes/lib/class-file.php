@@ -18,6 +18,49 @@ class SQLite_Object_Cache_File {
 
   }
 
+  /**
+   * Update a variable in the wp-config.php file.
+   *
+   * If enabling, check if the variable is defined, and if not, define it.
+   * Vice versa for disabling.
+   *
+   * @param string $symbol The symbol to handle.
+   * @param  string|bool|null  $value The value to set. null means remove the value
+   *
+   * @return true
+   * @throws Exception
+   */
+  public static function update_wp_config_constant( $symbol, $value ) {
+
+    /**
+     * Follow WP's logic to locate wp-config file
+     * @see wp-load.php
+     */
+    $conf_file = ABSPATH . 'wp-config.php';
+    if ( ! file_exists( $conf_file ) ) {
+      $conf_file = dirname( ABSPATH ) . '/wp-config.php';
+    }
+    $config = new SQLite_Object_Cache_File( $conf_file );
+    // Remove the line `define('WHATEVER', true/false);` first
+    $removed  = $config->remove( $symbol );
+    $inserted = false;
+    if ( null !== $value ) {
+      if ( true === $value ) {
+        $strval = 'true';
+      } else if ( false === $value ) {
+        $strval = 'true';
+      } else {
+        $strval = "'" . $value . "'";
+      }
+      $cmd      = "define( '" . $symbol . "', " . $strval ." );";
+      $inserted = $config->insert_before( $cmd );
+    }
+    if ( $removed !== $inserted ) {
+      $config->save();
+    }
+    return true;
+  }
+
   public function remove( $item ) {
     $result = array();
     $found  = false;
@@ -118,6 +161,8 @@ class SQLite_Object_Cache_File {
     $data = implode( "\n", $this->lines );
     $data = self::remove_zero_space( $data );
     file_put_contents( $this->filename, $data, LOCK_EX );
+    wp_opcache_invalidate( $this->filename );
+
   }
 
   /**

@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: SQLite Object Cache (Drop-in)
- * Version: 1.6.7
+ * Version: 1.7.0
  * Note: This Version number must match the one in SQLite_Object_Cache::_construct.
  * Plugin URI: https://wordpress.org/plugins/sqlite-object-cache/
  * Description: A persistent object cache backend powered by SQLite3.
@@ -10,23 +10,23 @@
  * License: GPLv2+
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Requires PHP: 5.6
- * Tested up to: 7.1.3
- * Stable tag: 1.6.7
+ * Tested up to: 7.2
+ * Stable tag: 1.7.0
  *
- * NOTE: This uses the file .../wp-content/.ht.object_cache.sqlite
- * and the associated files .../wp-content/.ht.object_cache.sqlite-shm
- * and .../wp-content/.ht.object_cache.sqlite-wal to hold cached data.
- * These start with .ht. for security: Many web servers block requests
- * for files with that prefix. Use the UNIX ls -a command to
- * see these files from your command line.
+ * NOTE: This uses the file .../wp-content/.ht.object-cache.<token>.sqlite
+ * and the associated files ending in -shm and -wal to hold cached data.
+ * The token comes from AUTH_KEY and AUTH_SALT in wp-config.php, so nobody
+ * who lacks them can guess these names. They also start with .ht. because
+ * many web servers block requests for files with that prefix. Use the UNIX
+ * ls -a command to see these files from your command line.
  *
  * Some config settings control this.
  * WP_SQLITE_OBJECT_CACHE_APCU, if true, enables cache acceleration with APCu RAM. This setting can be updated from the plugin's Settings page.
  * WP_SQLITE_OBJECT_CACHE_DB_FILE, if defined, is the cache file path.
  *      /var/tmp/cache.sqlite puts the cache file outside the document root.
- * WP_CACHE_KEY_SALT, if present, is used as part of the cache file name, and as a prefix for APCu keys.
+ * WP_CACHE_KEY_SALT, if present, is used as part of the cache file name, and as a seed the for APCu key prefixes.
  * WP_SQLITE_OBJECT_CACHE_TIMEOUT is the SQLite timeout in place of 5000 milliseconds.
- * WP_SQLITE_OBJECT_CACHE_SERIALIZE, if true, requires the use of php serialize.
+ * WP_SQLITE_OBJECT_CACHE_SERIALIZE, if true, requires the use of php serialize, disabling igbinary.
  * WP_SQLITE_OBJECT_CACHE_JOURNAL_MODE is the SQLite journal mode in place of 'WAL'.
  *   It can be DELETE | TRUNCATE | PERSIST | MEMORY | WAL. See https://www.sqlite.org/pragma.html#pragma_journal_mode.
  * WP_SQLITE_OBJECT_CACHE_INTKEY_LENGTH is the number of digits for optimizing consecutive integer cache keys, default 6.
@@ -101,7 +101,7 @@ class WP_Object_Cache {
   const TRANSACTION_SIZE_LIMIT = 64;
   const CHECKPOINT_FREQ = 2000;
 
-  private $dropin_version = '1.6.7';
+  private $dropin_version = '1.7.0';
   /** @var bool True if a transaction is active. */
   private $transaction_active = false;
   /** Path to SQLite file.  @var string */
@@ -492,7 +492,10 @@ class WP_Object_Cache {
    * @var bool
    */
   private $apcu_supported = false;
-  private $salt;
+  /**
+   * @var string The currently-in-use file prefix.
+   */
+  public $salt;
   /**
    * @var string The APCu prefix, ending with '|'.
    */
@@ -528,17 +531,17 @@ class WP_Object_Cache {
 
     $force_serialize    = defined( 'WP_SQLITE_OBJECT_CACHE_SERIALIZE' ) && WP_SQLITE_OBJECT_CACHE_SERIALIZE;
     $this->has_igbinary = function_exists( 'igbinary_serialize' ) && ! $force_serialize;
-    $this->salt         = defined( 'WP_CACHE_KEY_SALT' )
-      ? preg_replace( '/[^-_A-Za-z0-9]/', '_', WP_CACHE_KEY_SALT )
-      : '';
-    if ( $this->apcu_active ) {
-      /* As unique as possible to avoid collisions with other instances on the same server. */
-      $this->apcusalt = ( ( '' !== $this->salt )
-          ? $this->salt
-          : substr( base64_encode( md5( $this->salt . $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT ) ),
-            0, 12 ) ) . '|';
+    $this->salt = defined( 'WP_SQLITE_OBJECT_CACHE_SALT' )
+      ? WP_SQLITE_OBJECT_CACHE_SALT
+      : ( defined ( 'WP_CACHE_KEY_SALT' )
+        ? $this->get_filesafe_string( WP_CACHE_KEY_SALT )
+        : $this->get_filesafe_hash( $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT , 12 )
+      );
+    $this->apcusalt = defined( 'WP_SQLITE_OBJECT_CACHE_APCUSALT' )
+      ? $this->get_filesafe_string( WP_SQLITE_OBJECT_CACHE_APCUSALT )
+      : $this->get_filesafe_hash(  $this->salt . $table_prefix . DB_HOST . DB_USER . DB_NAME, strlen( $this->salt ) );
 
-    }
+    $this->apcusalt = $this->apcusalt . '|';
     $this->sqlite_path = $this->create_database_path();
 
     $this->checkpoint_freq = 4 * ( defined( 'WP_SQLITE_OBJECT_CACHE_CHECKPOINT_FREQ' )
@@ -683,31 +686,61 @@ class WP_Object_Cache {
   }
 
   /**
+   * Returns a filename-safe hash.
+   *
+   * @param string $source The string to hash.
+   * @param integer $length The desired length of the result.
+   *
+   * @return string The hash.
+   */
+  public function get_filesafe_hash ( $source, $length ) {
+    return substr( $this->get_filesafe_string( base64_encode( md5( $source ) ) ), 0, $length );
+  }
+
+  /**
+   * Returns a filename-safe version of a strting.
+   *
+   * @param string $source Input text string.
+   *
+   * @return string Input with non-filename-safe characters changed to underscores.
+   */
+  public function get_filesafe_string( $source ) {
+    return preg_replace( '/[^-_A-Za-z0-9]/', '_', $source );
+  }
+
+  /**
    * Create the pathname for the sqlite database.
    *
    * This is based on WP_SQLITE_OBJECT_CACHE_DB_FILE, WP_CACHE_KEY_SALT,
    * and whether igbinary is available.
-   * It may have -wal and -shm appended to it by the SQLite engine.
+   * It may have -wal, -wal2, -journal, or -shm appended to it by the SQLite engine.
+   *
+   * We need to name the file so we don't get file name collisions when creating snapshots
+   * (for staging or other purposes) under the same web root. Hence, some of this complexity.
    *
    * @return string Full filesystem pathname for SQLite database.
    */
   private function create_database_path() {
+    global $table_prefix;
 
-    $result = defined( 'WP_SQLITE_OBJECT_CACHE_DB_FILE' )
-      ? WP_SQLITE_OBJECT_CACHE_DB_FILE
-      : WP_CONTENT_DIR . '/' . self::SQLITE_FILENAME;
+    if ( defined( 'WP_SQLITE_OBJECT_CACHE_DB_FILE' ) ) {
+      $result  = WP_SQLITE_OBJECT_CACHE_DB_FILE;
+      /* If the db file is on some path outside the web root, disambiguate it. */
+      $filesalt = $this->salt . '-' . $this->get_filesafe_hash( $table_prefix . DB_HOST . DB_USER . DB_NAME , 8 );
+    } else {
+      $result =  WP_CONTENT_DIR . '/' . self::SQLITE_FILENAME;
+      $filesalt = $this->salt;
+    }
+    $filesalt .= $this->has_igbinary ? '' : '-a';
 
-    $salt = $this->salt;
-    $salt .= $this->has_igbinary ? '' : '-a';
-
-    if ( strlen( $salt ) > 0 ) {
+    if ( strlen( $filesalt ) > 0 ) {
       $splits = explode( '.', $result );
       if ( count( $splits ) >= 2 && 'sqlite' === $splits [ count( $splits ) - 1 ] ) {
-        $splits[ count( $splits ) - 1 ] = $salt;
+        $splits[ count( $splits ) - 1 ] = $filesalt;
         $splits []                      = 'sqlite';
         $result                         = implode( '.', $splits );
       } else {
-        $result .= '.' . $salt . '.sqlite';
+        $result .= '.' . $filesalt . '.sqlite';
       }
     }
 
@@ -817,8 +850,7 @@ class WP_Object_Cache {
       if ( ! file_exists( $this->sqlite_path ) ) {
         // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
         touch( $this->sqlite_path );
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
-        chmod( $this->sqlite_path, 0664 );
+        chmod( $this->sqlite_path, 0660 );
       }
     }
 
@@ -889,6 +921,8 @@ class WP_Object_Cache {
     /* does our table exist?  */
     $query = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND tbl_name = '$this->cache_table_name';";
     if ( 0 === $this->sqlite->querySingle( $query ) ) {
+      /* We need to create tables. */
+      $this->delete_legacy_files();
       /* later versions of SQLite3 have clustered primary keys, "WITHOUT ROWID" */
       $uses_rowid = version_compare( $this->sqlite_get_version(), '3.8.2' ) < 0;
       if ( $uses_rowid ) {
@@ -1821,7 +1855,7 @@ class WP_Object_Cache {
    *
    * @return bool True if written, false if $only_if_absent and the name exists.
    */
-  private function put_by_name( $name, $data, $expire, bool $only_if_absent = false ) {
+  private function put_by_name( $name, $data, $expire, $only_if_absent = false ) {
     $exception  = null;
     $expires    = $expire ?: $this->noexpire_timestamp_offset;
     $retries    = $this->retries;
@@ -2858,11 +2892,38 @@ class WP_Object_Cache {
    *
    * Notice there are, possibly, multiple files used to hold sqlite data.
    *
+   * @param string|null $path SQLite file pathname, default the one in use.
+   *
    * @return Generator Name of one of the possible SQLite files.
    */
-  public function sqlite_files() {
-    foreach ( array( '', '-shm', '-wal', '-wal2' ) as $suffix ) {
-      yield $this->sqlite_path . $suffix;
+  public function sqlite_files( $path = null ) {
+    $path = null === $path ? $this->sqlite_path : $path;
+    foreach ( array( '', '-shm', '-wal', '-wal2', '-journal' ) as $suffix ) {
+      yield $path . $suffix;
+    }
+  }
+
+  /**
+   * Delete cache files that earlier versions kept in wp-content under a guessable name.
+   *
+   * Some web servers send those files to anyone who asks for them. This runs on every
+   * open because, after an update, PHP can keep running the old drop-in from opcache
+   * for a while, and that drop-in creates the files again.
+   *
+   * @return void
+   */
+  public function delete_legacy_files() {
+    if ( defined( 'WP_SQLITE_OBJECT_CACHE_DB_FILE' ) ) {
+      return;
+    }
+    foreach ( array( '', '-a' ) as $suffix ) {
+      $legacy = WP_CONTENT_DIR . '/.ht.object-cache.' . $suffix . '.sqlite';
+      if ( @file_exists( $legacy ) ) {
+        foreach ( $this->sqlite_files( $legacy ) as $file ) {
+          // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+          @unlink( $file );
+        }
+      }
     }
   }
 

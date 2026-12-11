@@ -321,7 +321,8 @@ class SQLite_Object_Cache_Settings {
         if ( method_exists( $wp_object_cache, 'apcu_clear_cache' ) ) {
           $wp_object_cache->apcu_clear_cache();
         }
-        $this->update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_APCU', $apcu_choice );
+        SQLite_Object_Cache_File::update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_APCU', true === $apcu_choice ? true : null );
+
         $option['use_apcu_updated'] = true;
       }
       $option['use_apcu'] = $apcu_choice ? 'on' : 'off';
@@ -843,36 +844,6 @@ class SQLite_Object_Cache_Settings {
   private function exit_maintenance_mode() {
     $maintenanceFileName = ABSPATH . '.maintenance';
     wp_delete_file( $maintenanceFileName );
-  }
-
-  /**
-   * Update a variable in the wp-config.php file.
-   *
-   * If enabling, check if the variable is defined, and if not, define it.
-   * Vice versa for disabling.
-   */
-  private function update_wp_config_constant( $symbol, $enable ) {
-
-    /**
-     * Follow WP's logic to locate wp-config file
-     * @see wp-load.php
-     */
-    $conf_file = ABSPATH . 'wp-config.php';
-    if ( ! file_exists( $conf_file ) ) {
-      $conf_file = dirname( ABSPATH ) . '/wp-config.php';
-    }
-    $config = new SQLite_Object_Cache_File( $conf_file );
-    // Remove the line `define('WHATEVER', true/false);` first
-    $removed  = $config->remove( $symbol );
-    $inserted = false;
-    if ( $enable ) {
-      $cmd      = "define( '" . $symbol . "', true );";
-      $inserted = $config->insert_before( $cmd );
-    }
-    if ( $removed !== $inserted ) {
-      $config->save();
-    }
-    return true;
   }
 
   /**
