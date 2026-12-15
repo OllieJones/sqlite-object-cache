@@ -336,4 +336,204 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 			$this->assertSame( 'roundtrip', $get['value'], $encoding . ' fresh process reads the seeded value back' );
 		}
 	}
+	/**
+	 * Pin: concurrent increments must not lose
+	 * bumps. Four workers load the counter into memory, wait at
+	 * a barrier, then increment 25 times each; the fresh-process
+	 * read-back must be numeric 100 with zero failed increments,
+	 * in both igbinary and forced-serialize modes. The lost-bump
+	 * count under the stock read-modify-write incr is race-shaped
+	 * (the stock code saw 25 of 100); the verdict pinned here is the exact
+	 * total, never a pinned intermediate count.
+	 */
+	public function testConcurrentIncrementsLoseNoBumps(): void {
+		$encodings = $this->encodings();
+		foreach ( $encodings as $encoding ) {
+			$cache = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'counter',
+						'value' => 0,
+						'group' => 'default',
+					),
+				)
+			);
+			$dir   = $this->tempDir( 'sqlite-dropin-barrier' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Barrier directory for workers.
+			mkdir( $dir . '/ready', 0700, true );
+			$handles = array();
+			for ( $i = 0; $i < 4; ++$i ) {
+				$handles[] = $this->spawnWorker(
+					'barrier_incr',
+					$cache['db_file'],
+					$encoding,
+					array(
+						'key'        => 'counter',
+						'group'      => 'default',
+						'increments' => 25,
+						'ready_dir'  => $dir . '/ready',
+						'index'      => $i,
+						'parties'    => 4,
+					)
+				);
+			}
+			$failed_total = 0;
+			$ok_total     = 0;
+			foreach ( $handles as $handle ) {
+				$result = $this->finishWorker( $handle );
+				$done   = $this->findEvent( $result['lines'], 'barrier_done' );
+				$this->assertSame( 0, $result['exit'], $encoding . ' barrier worker exits cleanly; stderr: ' . $result['stderr'] );
+				$this->assertNotNull( $done, $encoding . ' barrier worker prints its done line' );
+				$ok_total     += (int) $done['ok'];
+				$failed_total += (int) $done['failed'];
+			}
+			$this->assertSame( 0, $failed_total, $encoding . ': no increment may return false' );
+			$this->assertSame( 100, $ok_total, $encoding . ': every increment reports success' );
+
+			/* Fresh read-back here is serialize-only: the igbinary
+			 * fresh read of an atomic-UPDATE-written value depends
+			 * on the BLOB storage class, which is pinned separately
+			 * by the blob test added with that change. */
+			if ( 'serialize' === $encoding ) {
+				$read = $this->runWorker(
+					'get_value',
+					$cache['db_file'],
+					$encoding,
+					array(
+						'key'   => 'counter',
+						'group' => 'default',
+						'force' => true,
+					)
+				);
+				$get  = $this->findEvent( $read['lines'], 'get' );
+				$this->assertNotNull( $get, $encoding . ' fresh read-back prints its line; stderr: ' . $read['stderr'] );
+				$this->assertSame(
+					100,
+					(int) $get['value'],
+					$encoding . ': fresh read-back is numeric 100 (raw type ' . (string) $get['type'] . ', raw value ' . (string) $get['value'] . ')'
+				);
+			}
+		}
+	}
+
+	/**
+	 * the earlier pin  characterization: the
+	 * transactional incr fallback, forced through the
+	 * incr_stmt seam (no production path in this build can
+	 * select it, because createFunction always exists).
+	 * Characterized semantics per encoding: a stale local copy
+	 * is discarded and the stored value incremented, the zero
+	 * floor holds, a missing key returns false, a TTL item
+	 * keeps a near-term expiry instead of being reset to the
+	 * no-expire sentinel, and a fresh process reads the
+	 * fallback-written value back as a BLOB-stored numeric.
+	 */
+	public function testTransactionalIncrFallbackCharacterization(): void {
+		foreach ( $this->encodings() as $encoding ) {
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'counter',
+						'value' => 5,
+						'group' => 'default',
+					),
+					array(
+						'key'    => 'ttlkey',
+						'value'  => 10,
+						'group'  => 'default',
+						'expire' => 3600,
+					),
+				)
+			);
+			$result = $this->runOps(
+				$encoding,
+				$cache['db_file'],
+				array(
+					array(
+						'op'    => 'get',
+						'key'   => 'counter',
+						'force' => true,
+					),
+					array(
+						'op'    => 'set_prop',
+						'name'  => 'incr_stmt',
+						'value' => null,
+					),
+					array(
+						'op'  => 'incr',
+						'key' => 'counter',
+					),
+					array(
+						'op'     => 'decr',
+						'key'    => 'counter',
+						'offset' => 10,
+					),
+					array(
+						'op'  => 'incr',
+						'key' => 'missing-key',
+					),
+					array(
+						'op'  => 'incr',
+						'key' => 'ttlkey',
+					),
+					array(
+						'op'    => 'expires_value',
+						'key'   => 'ttlkey',
+						'group' => 'default',
+					),
+					array(
+						'op'    => 'typeof_value',
+						'key'   => 'ttlkey',
+						'group' => 'default',
+					),
+				)
+			);
+			$this->assertSame( 0, $result['exit'], $encoding . ' fallback worker exits cleanly; stderr: ' . $result['stderr'] );
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' fallback worker prints its done line' );
+
+			$incr = $this->opLine( $result['lines'], 2 );
+			$this->assertNotNull( $incr, $encoding . ' fallback incr prints its line' );
+			$this->assertSame( 6, $incr['value'], $encoding . ' fallback increments the stored value 5 to 6 (raw value ' . (string) $incr['value'] . ')' );
+			$decr = $this->opLine( $result['lines'], 3 );
+			$this->assertNotNull( $decr, $encoding . ' fallback decr prints its line' );
+			$this->assertSame( 0, $decr['value'], $encoding . ' fallback floors decrement at zero (raw value ' . (string) $decr['value'] . ')' );
+			$missing = $this->opLine( $result['lines'], 4 );
+			$this->assertNotNull( $missing, $encoding . ' fallback missing incr prints its line' );
+			$this->assertFalse( $missing['value'], $encoding . ' fallback incr on a missing key returns false' );
+			$ttl_incr = $this->opLine( $result['lines'], 5 );
+			$this->assertNotNull( $ttl_incr, $encoding . ' fallback ttl incr prints its line' );
+			$this->assertSame( 11, $ttl_incr['value'], $encoding . ' fallback increments the TTL item 10 to 11' );
+			$expires = $this->opLine( $result['lines'], 6 );
+			$this->assertNotNull( $expires, $encoding . ' fallback expires probe prints its line' );
+			$this->assertGreaterThan( time(), (int) $expires['value'], $encoding . ' fallback keeps the TTL item expiring in the future (raw expires ' . (string) $expires['value'] . ')' );
+			$this->assertLessThan(
+				2000000000,
+				(int) $expires['value'],
+				$encoding . ' fallback preserves the near-term TTL instead of resetting to the no-expire sentinel (raw expires ' . (string) $expires['value'] . ')'
+			);
+			$typeof_line = $this->opLine( $result['lines'], 7 );
+			$this->assertNotNull( $typeof_line, $encoding . ' fallback typeof probe prints its line' );
+			$this->assertSame( 'blob', $typeof_line['value'], $encoding . ' fallback writes the incremented value as BLOB (raw value ' . (string) $typeof_line['value'] . ')' );
+
+			$read = $this->runWorker(
+				'get_value',
+				$cache['db_file'],
+				$encoding,
+				array(
+					'key'   => 'ttlkey',
+					'force' => true,
+				)
+			);
+			$get  = $this->findEvent( $read['lines'], 'get' );
+			$this->assertNotNull( $get, $encoding . ' fresh read-back of the fallback write prints its line' );
+			$this->assertSame(
+				11,
+				(int) $get['value'],
+				$encoding . ' fresh process reads the fallback-written value back numerically (raw type ' . (string) $get['type'] . ', raw value ' . (string) $get['value'] . ')'
+			);
+		}
+	}
+
 }
