@@ -3264,9 +3264,11 @@ class WP_Object_Cache {
         $limit = self::TRANSACTION_SIZE_LIMIT;
         $hit   = $limit;
         if ( ! $this->checkpoint() ) {
+          $this->resync_after_refused_flush();
+
           return false;
         }
-        $sql = 'DELETE FROM ' . $this->cache_table_name . ' WHERE name IN (SELECT name FROM ' . $this->cache_table_name . ' WHERE ' . implode( ' AND ', $clauses ) . ' LIMIT $limit);';
+        $sql = 'DELETE FROM ' . $this->cache_table_name . ' WHERE name IN (SELECT name FROM ' . $this->cache_table_name . ' WHERE ' . implode( ' AND ', $clauses ) . ' LIMIT ' . $limit . ');';
         while ( $hit >= $limit ) {
           $this->sqlite->exec( $sql );
           $hit = $this->sqlite->changes();
@@ -3294,13 +3296,30 @@ class WP_Object_Cache {
       }
     } catch ( Exception $ex ) {
       /* Busy is not corruption: report the refused flush honestly and leave
-       * the files alone. Only a corruption-class error recreates the cache. */
+       * the files alone. Only a corruption-class error recreates the cache.
+       * Some delete batches may already have landed before the refusal:
+       * resync every layer so no landed deletion keeps being served. */
       $this->handle_write_failure( 'flush failure', $ex );
+      $this->resync_after_refused_flush();
 
       return false;
     }
 
     return true;
+  }
+
+  /**
+   * Resync every cache layer after a refused flush: clear the local and
+   * APCu copies and forget not-in-persistent marks, so the next read in
+   * any layer reloads the surviving persistent state (landed batches gone,
+   * unlanded batches and unflushable groups still present).
+   *
+   * @return void
+   */
+  private function resync_after_refused_flush() {
+    $this->apcu_clear_cache();
+    $this->cache                   = array();
+    $this->not_in_persistent_cache = array();
   }
 
   /**
