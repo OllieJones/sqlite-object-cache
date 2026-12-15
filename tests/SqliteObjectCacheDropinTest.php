@@ -536,4 +536,211 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Pin: a locked write is never fatal. With
+	 * BEGIN IMMEDIATE held by another process past every bounded
+	 * retry budget and a 50 millisecond writer timeout, incr,
+	 * set, delete, set_multiple and add each return false, the
+	 * writer prints every op line plus its done line, and the
+	 * cache file is still present afterwards. Backoff start is
+	 * accelerated to 10 milliseconds (production start 64 milliseconds,
+	 * doubling, six attempts, plus 50 millisecond busy waits:
+	 * about 4.3 seconds worst case in the original shape);
+	 * the holder releases only after the writer finishes, so
+	 * the budget assertion is attempt count, not wall time.
+	 */
+	public function testLockHeldWritesReturnFalseWithoutDying(): void {
+		$encodings = $this->encodings();
+		foreach ( $encodings as $encoding ) {
+			$cache        = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'counter',
+						'value' => 5,
+						'group' => 'default',
+					),
+					array(
+						'key'   => 'other',
+						'value' => 'old',
+						'group' => 'default',
+					),
+				)
+			);
+			$holder       = $this->spawnHolder( $cache['sqlite_path'] );
+			$ops          = array(
+				array(
+					'op'  => 'incr',
+					'key' => 'counter',
+				),
+				array(
+					'op'    => 'set',
+					'key'   => 'other',
+					'value' => 'new',
+				),
+				array(
+					'op'  => 'delete',
+					'key' => 'other',
+				),
+				array(
+					'op'   => 'set_multiple',
+					'data' => array(
+						'a' => 1,
+						'b' => 2,
+					),
+				),
+				array(
+					'op'    => 'add',
+					'key'   => 'added',
+					'value' => 'x',
+				),
+			);
+			$write_params = array(
+				'timeout_ms'    => 50,
+				'retries'       => 6,
+				'retry_time_ms' => 10,
+			);
+			try {
+				$result = $this->runOps( $encoding, $cache['db_file'], $ops, $write_params );
+			} finally {
+				$holder_result = $this->releaseHolder( $holder );
+			}
+			$this->assertSame( 0, $holder_result['exit'], $encoding . ' holder exits cleanly on release' );
+			$this->assertSame( 0, $result['exit'], $encoding . ' writer worker exits cleanly (no drop-dead); stderr: ' . $result['stderr'] );
+			$this->assertNotNull(
+				$this->findEvent( $result['lines'], 'done' ),
+				$encoding . ' writer prints its done line (the worker stayed alive through every locked write)'
+			);
+			$this->assertFileExists( $cache['sqlite_path'], $encoding . ' cache file still exists after the locked writes' );
+
+			$names = array( 'incr', 'set', 'delete', 'set_multiple', 'add' );
+			foreach ( $names as $index => $name ) {
+				$line = $this->opLine( $result['lines'], $index );
+				$this->assertNotNull( $line, $encoding . ' ' . $name . ' prints an op line' );
+				$this->assertTrue( $line['ok'], $encoding . ' ' . $name . ' does not throw under the held lock' );
+				if ( 'set_multiple' === $name ) {
+					$this->assertSame(
+						array(
+							'a' => false,
+							'b' => false,
+						),
+						$line['value'],
+						$encoding . ' set_multiple reports false per key under the held lock'
+					);
+				} else {
+					$this->assertFalse( $line['value'], $encoding . ' ' . $name . ' returns false under the held lock (raw type ' . (string) $line['type'] . ')' );
+				}
+			}
+
+			$read = $this->runWorker(
+				'get_value',
+				$cache['db_file'],
+				$encoding,
+				array(
+					'key'   => 'counter',
+					'force' => true,
+				)
+			);
+			$get  = $this->findEvent( $read['lines'], 'get' );
+			$this->assertNotNull( $get, $encoding . ' fresh read-back after release prints its line' );
+			$this->assertSame( 5, (int) $get['value'], $encoding . ' the refused writes left the seeded counter untouched (raw type ' . (string) $get['type'] . ')' );
+		}
+	}
+
+	public function testLockHeldBatchMultiplesReturnFalse(): void {
+		foreach ( $this->encodings() as $encoding ) {
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'dk1',
+						'value' => 'dv1',
+						'group' => 'default',
+					),
+					array(
+						'key'   => 'dk2',
+						'value' => 'dv2',
+						'group' => 'default',
+					),
+				)
+			);
+			$holder = $this->spawnHolder( $cache['sqlite_path'] );
+			try {
+				$result = $this->runOps(
+					$encoding,
+					$cache['db_file'],
+					array(
+						array(
+							'op'   => 'add_multiple',
+							'data' => array(
+								'a' => 1,
+								'b' => 2,
+							),
+						),
+						array(
+							'op'   => 'delete_multiple',
+							'keys' => array( 'dk1', 'dk2' ),
+						),
+					),
+					array(
+						'timeout_ms'    => 50,
+						'retries'       => 6,
+						'retry_time_ms' => 10,
+					)
+				);
+			} finally {
+				$holder_result = $this->releaseHolder( $holder );
+			}
+			$this->assertSame( 0, $holder_result['exit'], $encoding . ' holder exits cleanly on release' );
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' batch worker stays alive through the locked multiples' );
+			$this->assertFileExists( $cache['sqlite_path'], $encoding . ' cache file still exists after the refused batch multiples' );
+
+			$add = $this->opLine( $result['lines'], 0 );
+			$this->assertNotNull( $add, $encoding . ' add_multiple prints its line' );
+			$this->assertTrue( $add['ok'], $encoding . ' add_multiple does not throw under the held lock' );
+			$this->assertSame(
+				array(
+					'a' => false,
+					'b' => false,
+				),
+				$add['value'],
+				$encoding . ' add_multiple reports false per key under the held lock'
+			);
+			$delete = $this->opLine( $result['lines'], 1 );
+			$this->assertNotNull( $delete, $encoding . ' delete_multiple prints its line' );
+			$this->assertTrue( $delete['ok'], $encoding . ' delete_multiple does not throw under the held lock' );
+			$this->assertSame(
+				array(
+					'dk1' => false,
+					'dk2' => false,
+				),
+				$delete['value'],
+				$encoding . ' delete_multiple reports false per key under the held lock'
+			);
+
+			$read = $this->runOps(
+				$encoding,
+				$cache['db_file'],
+				array(
+					array(
+						'op'    => 'get',
+						'key'   => 'dk1',
+						'force' => true,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'a',
+						'force' => true,
+					),
+				)
+			);
+			$dk1  = $this->opLine( $read['lines'], 0 );
+			$this->assertNotNull( $dk1, $encoding . ' post-release dk1 read prints its line' );
+			$this->assertSame( 'dv1', $dk1['value'], $encoding . ' refused delete_multiple left dk1 untouched' );
+			$a = $this->opLine( $read['lines'], 1 );
+			$this->assertNotNull( $a, $encoding . ' post-release a read prints its line' );
+			$this->assertFalse( $a['value'], $encoding . ' refused add_multiple stored nothing' );
+		}
+	}
+
 }
