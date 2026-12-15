@@ -1,0 +1,131 @@
+parameters:
+	ignoreErrors:
+		-
+			message: "#^Parameter \\#1 \\$args of function get_sites expects array\\{site__in\\?\\: array\\<int\\>, site__not_in\\?\\: array\\<int\\>, count\\?\\: bool, date_query\\?\\: array, fields\\?\\: string, ID\\?\\: int, number\\?\\: int, offset\\?\\: int, \\.\\.\\.\\}, array\\{number\\: 0, fields\\: 'ids', no_found_rows\\: true, orderby\\: false\\} given\\.$#"
+			count: 1
+			path: includes/class-sqlite-object-cache-settings.php
+
+		-
+			message: "#^Result of method SQLite_Object_Cache_Settings\\:\\:echo_classes\\(\\) \\(void\\) is used\\.$#"
+			count: 1
+			path: includes/class-sqlite-object-cache-settings.php
+
+		-
+			message: "#^Cannot call method apcu_clear_cache\\(\\) on class\\-string\\|object\\.$#"
+			count: 1
+			path: includes/class-sqlite-object-cache.php
+
+		-
+			message: "#^Cannot call method sqlite_delete_old\\(\\) on class\\-string\\|object\\.$#"
+			count: 1
+			path: includes/class-sqlite-object-cache.php
+
+		-
+			message: "#^Cannot call method sqlite_remove_expired\\(\\) on class\\-string\\|object\\.$#"
+			count: 1
+			path: includes/class-sqlite-object-cache.php
+
+		-
+			message: "#^Cannot call method sqlite_reset_statistics\\(\\) on class\\-string\\|object\\.$#"
+			count: 1
+			path: includes/class-sqlite-object-cache.php
+
+		-
+			message: "#^Constant AUTH_KEY not found\\.$#"
+			count: 1
+			path: includes/class-sqlite-object-cache.php
+
+		-
+			message: "#^Constant AUTH_SALT not found\\.$#"
+			count: 1
+			path: includes/class-sqlite-object-cache.php
+
+		-
+			message: "#^Constant DB_HOST not found\\.$#"
+			count: 2
+			path: includes/class-sqlite-object-cache.php
+
+		-
+			message: "#^Constant DB_NAME not found\\.$#"
+			count: 2
+			path: includes/class-sqlite-object-cache.php
+
+		-
+			message: "#^Constant DB_USER not found\\.$#"
+			count: 2
+			path: includes/class-sqlite-object-cache.php
+
+		-
+			message: "#^Parameter \\#1 \\$args of function get_sites expects array\\{site__in\\?\\: array\\<int\\>, site__not_in\\?\\: array\\<int\\>, count\\?\\: bool, date_query\\?\\: array, fields\\?\\: string, ID\\?\\: int, number\\?\\: int, offset\\?\\: int, \\.\\.\\.\\}, array\\{number\\: 0, fields\\: 'ids', no_found_rows\\: true, orderby\\: false\\} given\\.$#"
+			count: 1
+			path: includes/class-sqlite-object-cache.php
+
+		-
+			message: "#^Parameter \\#2 \\$callback of function register_deactivation_hook expects callable\\(bool\\)\\: void, array\\{\\$this\\(SQLite_Object_Cache\\), 'on_deactivation'\\} given\\.$#"
+			count: 1
+			path: includes/class-sqlite-object-cache.php
+
+		-
+			message: "#^Cannot call method sqlite_delete_old\\(\\) on class\\-string\\|object\\.$#"
+			count: 1
+			path: includes/cli.php
+
+		-
+			message: "#^Cannot call method sqlite_load_usages\\(\\) on class\\-string\\|object\\.$#"
+			count: 1
+			path: includes/cli.php
+
+		-
+			message: "#^Cannot call method sqlite_remove_expired\\(\\) on class\\-string\\|object\\.$#"
+			count: 1
+			path: includes/cli.php
+
+		-
+			message: "#^Cannot call method sqlite_reset_statistics\\(\\) on class\\-string\\|object\\.$#"
+			count: 1
+			path: includes/cli.php
+
+		-
+			message: "#^Property SQLite_Object_Cache_CLI\\:\\:\\$commentPrefix is never written, only read\\.$#"
+			count: 1
+			path: includes/cli.php
+
+		-
+			message: "#^Unreachable statement \\- code above always terminates\\.$#"
+			count: 3
+			path: includes/cli.php
+
+		-
+			message: "#^Variable \\$msg might not be defined\\.$#"
+			count: 1
+			path: includes/cli.php
+
+		-
+			message: "#^Function str_contains not found\\.$#"
+			count: 3
+			path: includes/lib/class-file.php
+
+		-
+			message: "#^Cannot access property \\$apcusalt on class\\-string\\|object\\.$#"
+			count: 1
+			path: includes/lib/class-sqlite-object-cache-statistics.php
+
+		-
+			message: "#^Comparison operation \"\\>\" between \\(array\\|float\\|int\\) and 0 results in an error\\.$#"
+			count: 3
+			path: includes/lib/class-sqlite-object-cache-statistics.php
+
+		-
+			message: "#^Method SQLite_Object_Cache_Statistics\\:\\:mean\\(\\) should return float\\|int but returns null\\.$#"
+			count: 1
+			path: includes/lib/class-sqlite-object-cache-statistics.php
+
+		-
+			message: "#^Method SQLite_Object_Cache_Statistics\\:\\:percentile\\(\\) should return float but returns null\\.$#"
+			count: 1
+			path: includes/lib/class-sqlite-object-cache-statistics.php
+
+		-
+			message: "#^Parameter \\#1 \\$args of function get_sites expects array\\{site__in\\?\\: array\\<int\\>, site__not_in\\?\\: array\\<int\\>, count\\?\\: bool, date_query\\?\\: array, fields\\?\\: string, ID\\?\\: int, number\\?\\: int, offset\\?\\: int, \\.\\.\\.\\}, array\\{number\\: 0, fields\\: 'ids', no_found_rows\\: true, orderby\\: false\\} given\\.$#"
+			count: 1
+			path: uninstall.php

@@ -1,0 +1,27 @@
+includes:
+    - vendor/szepeviktor/phpstan-wordpress/extension.neon
+    - phpstan-baseline.neon
+
+parameters:
+
+    level: 5
+
+    treatPhpDocTypesAsCertain: false
+    inferPrivatePropertyTypeFromConstructor: true
+
+    phpVersion: 70200
+
+    bootstrapFiles:
+        - tests/PHPStan/bootstrap.php
+        - vendor/php-stubs/wp-cli-stubs/wp-cli-stubs.php
+
+    paths:
+        - sqlite-object-cache.php
+        - includes/
+        - uninstall.php
+
+    excludePaths:
+        # Legacy drop-in: excluded from analysis in this proposal,
+        # not restyled or mass-fixed. See phpcs.xml for the sniff
+        # exclusions applied to the same file.
+        - assets/drop-in/object-cache.php
