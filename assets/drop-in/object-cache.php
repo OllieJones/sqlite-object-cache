@@ -26,6 +26,9 @@
  *      /var/tmp/cache.sqlite puts the cache file outside the document root.
  * WP_CACHE_KEY_SALT, if present, is used as part of the cache file name, and as a seed the for APCu key prefixes.
  * WP_SQLITE_OBJECT_CACHE_TIMEOUT is the SQLite timeout in place of 5000 milliseconds.
+ * WP_SQLITE_OBJECT_CACHE_BUSY_TIMEOUT is the SQLite busy timeout in milliseconds, set at connection open
+ *      in place of 5000 milliseconds. When it is not defined, WP_SQLITE_OBJECT_CACHE_TIMEOUT governs,
+ *      so existing configurations keep their current waiting behaviour.
  * WP_SQLITE_OBJECT_CACHE_SERIALIZE, if true, requires the use of php serialize, disabling igbinary.
  * WP_SQLITE_OBJECT_CACHE_JOURNAL_MODE is the SQLite journal mode in place of 'WAL'.
  *   It can be DELETE | TRUNCATE | PERSIST | MEMORY | WAL. See https://www.sqlite.org/pragma.html#pragma_journal_mode.
@@ -96,6 +99,7 @@ class WP_Object_Cache {
   const INTKEY_ERODE_GAPS = 2;
   const INTKEY_SENTINEL = "\x1f"; /* Only one character allowed here. */
   const SQLITE_TIMEOUT = 5000;
+  const SQLITE_BUSY_TIMEOUT = 5000;
   const SQLITE_FILENAME = '.ht.object-cache.sqlite';
   const JOURNAL_MODE = 'WAL';  /* or 'MEMORY' */
   const TRANSACTION_SIZE_LIMIT = 64;
@@ -133,6 +137,12 @@ class WP_Object_Cache {
    * @var int
    */
   private $sqlite_timeout;
+  /**
+   * Busy timeout in milliseconds, applied at connection open.
+   *
+   * @var int
+   */
+  private $sqlite_busy_timeout;
   /**
    * The amount of times the cache data was already stored in the cache.
    *
@@ -570,6 +580,13 @@ class WP_Object_Cache {
       ? WP_SQLITE_OBJECT_CACHE_TIMEOUT
       : self::SQLITE_TIMEOUT;
 
+    /* A dedicated busy timeout knob, falling back to the general timeout so existing
+     * WP_SQLITE_OBJECT_CACHE_TIMEOUT configurations keep their current behaviour,
+     * and to the class constant when neither WordPress constant is defined. */
+    $this->sqlite_busy_timeout = defined( 'WP_SQLITE_OBJECT_CACHE_BUSY_TIMEOUT' )
+      ? (int) WP_SQLITE_OBJECT_CACHE_BUSY_TIMEOUT
+      : ( defined( 'WP_SQLITE_OBJECT_CACHE_TIMEOUT' ) ? (int) WP_SQLITE_OBJECT_CACHE_TIMEOUT : self::SQLITE_BUSY_TIMEOUT );
+
     $this->sqlite_journal_mode = defined( 'WP_SQLITE_OBJECT_CACHE_JOURNAL_MODE' )
       ? WP_SQLITE_OBJECT_CACHE_JOURNAL_MODE
       : self::JOURNAL_MODE;
@@ -984,7 +1001,9 @@ class WP_Object_Cache {
 
     $this->sqlite = new SQLite3( $this->sqlite_path, SQLITE3_OPEN_READWRITE | SQLITE3_OPEN_CREATE, '' );
     $this->sqlite->enableExceptions( true );
-    $this->sqlite->busyTimeout( $this->sqlite_timeout );
+    /* Set the busy timeout explicitly at connection open, so the waiting behaviour is
+     * visible in the connection state rather than implicit in the PHP binding call. */
+    $this->sqlite->exec( 'PRAGMA busy_timeout = ' . (int) $this->sqlite_busy_timeout );
 
     /* Set some initial pragma stuff.
      * Notice we sometimes use a journal mode (MEMORY) that risks database corruption.
