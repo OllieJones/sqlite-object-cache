@@ -1147,9 +1147,9 @@ class WP_Object_Cache {
   private function prepare_statements( $tbl ) {
     $now                    = $this->start_time;
     $this->getone_stmt      =
-      $this->sqlite->prepare( "SELECT value, expires FROM $tbl WHERE name = :name AND expires >= $now;" );
+      $this->sqlite->prepare( "SELECT value, expires FROM $tbl WHERE name = :name AND expires > $now;" );
     $this->getrange_stmt    =
-      $this->sqlite->prepare( "SELECT name, value, expires FROM $tbl WHERE name BETWEEN :first AND :last AND expires >= $now;" );
+      $this->sqlite->prepare( "SELECT name, value, expires FROM $tbl WHERE name BETWEEN :first AND :last AND expires > $now;" );
     $this->deleteone_stmt   = $this->sqlite->prepare( "DELETE FROM $tbl WHERE name = :name;" );
     $this->deletegroup_stmt = $this->sqlite->prepare( "DELETE FROM $tbl WHERE name LIKE :group || '%';" );
     /* One statement, so no other request can write the name between the check and the insert. It replaces an expired element. */
@@ -1195,7 +1195,7 @@ class WP_Object_Cache {
         2
       );
       $this->incr_stmt =
-        $this->sqlite->prepare( "UPDATE $tbl SET value = CAST(sqlite_object_cache_incr_value(value, :offset) AS BLOB) WHERE name = :name AND expires >= $now;" );
+        $this->sqlite->prepare( "UPDATE $tbl SET value = CAST(sqlite_object_cache_incr_value(value, :offset) AS BLOB) WHERE name = :name AND expires > $now;" );
     }
   }
 
