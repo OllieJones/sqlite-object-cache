@@ -1175,7 +1175,7 @@ class WP_Object_Cache {
         2
       );
       $this->incr_stmt =
-        $this->sqlite->prepare( "UPDATE $tbl SET value = sqlite_object_cache_incr_value(value, :offset) WHERE name = :name AND expires >= $now;" );
+        $this->sqlite->prepare( "UPDATE $tbl SET value = CAST(sqlite_object_cache_incr_value(value, :offset) AS BLOB) WHERE name = :name AND expires >= $now;" );
     }
   }
 
