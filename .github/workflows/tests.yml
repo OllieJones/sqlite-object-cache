@@ -1,0 +1,91 @@
+name: Run Tests
+
+on: push
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  standalone:
+    name: Standalone (PHP ${{ matrix.php }}; igbinary ${{ matrix.igbinary }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3', '8.4', '8.5']
+        igbinary: [true, false]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up PHP ${{ matrix.php }} (igbinary ${{ matrix.igbinary }})
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: sqlite3, apcu${{ matrix.igbinary && ', igbinary' || '' }}
+          ini-values: apc.enable_cli=1
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Run standalone test suite
+        run: vendor/bin/phpunit -c phpunit.xml.dist
+
+  integration:
+    name: WPIntegration (PHP ${{ matrix.php }}; igbinary ${{ matrix.igbinary }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      mariadb:
+        image: mariadb:11
+        ports:
+          - '3306:3306'
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        env:
+          MYSQL_ROOT_PASSWORD: wordpress
+          MYSQL_DATABASE: wordpress_test
+          MYSQL_USER: wordpress
+          MYSQL_PASSWORD: wordpress
+
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3', '8.4']
+        igbinary: [true, false]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up PHP ${{ matrix.php }} (igbinary ${{ matrix.igbinary }})
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: sqlite3, apcu, mbstring, mysqli${{ matrix.igbinary && ', igbinary' || '' }}
+          ini-values: apc.enable_cli=1
+          coverage: none
+
+      - name: Set up WordPress test library
+        env:
+          DB_HOST: 127.0.0.1
+          DB_NAME: wordpress_test
+          DB_USER: wordpress
+          DB_PASS: wordpress
+        run: sh tests/setup-test.sh
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Run WPIntegration test suite
+        run: vendor/bin/phpunit -c phpunit.integration.xml.dist

@@ -4,8 +4,11 @@
          bootstrap="tests/bootstrap.php"
          colors="true">
     <testsuites>
+        <!-- Standalone suite only. The WPIntegration Feature tier under
+             tests/Feature runs via phpunit.integration.xml.dist, so it
+             is named explicitly here instead of scanning tests/. -->
         <testsuite name="sqlite-object-cache">
-            <directory suffix="Test.php">tests</directory>
+            <file>tests/SqliteObjectCacheDropinTest.php</file>
         </testsuite>
     </testsuites>
 </phpunit>
