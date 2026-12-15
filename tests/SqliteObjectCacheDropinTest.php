@@ -2297,7 +2297,7 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 	 * Batch rollback resyncs the APCu layer
 	 * too. With APCu active in the worker (asserted first; the
 	 * test skips loudly when the runtime has no APCu, where the
-	 * the rollback resync local-resync pin is the covering leg), a
+	 * rollback resync local-resync pin is the covering leg), a
 	 * RAISE(ROLLBACK) set_multiple/add_multiple batch must leave
 	 * no APCu phantoms for uncommitted keys: apcu_get, non-force
 	 * get and fresh force get all miss them, while a committed
