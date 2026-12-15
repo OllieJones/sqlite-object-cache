@@ -1479,13 +1479,21 @@ class WP_Object_Cache {
    * @return int Size of current cache database in bytes.
    */
   public function sqlite_get_size() {
-    $object_cache = self::OBJECT_CACHE_TABLE;
-    $sql          = "SELECT SUM(LENGTH(value) + LENGTH(name)) length FROM $object_cache";
-    $stmt         = $this->sqlite->prepare( $sql );
-    $resultset    = $stmt->execute();
-    $row          = $resultset->fetchArray( SQLITE3_NUM );
-    $result       = $row[0];
-    $resultset->finalize();
+    try {
+      $object_cache = self::OBJECT_CACHE_TABLE;
+      $sql          = "SELECT SUM(LENGTH(value) + LENGTH(name)) length FROM $object_cache";
+      $stmt         = $this->sqlite->prepare( $sql );
+      $resultset    = $stmt->execute();
+      $row          = $resultset->fetchArray( SQLITE3_NUM );
+      $result       = $row[0];
+      $resultset->finalize();
+    } catch ( Exception $ex ) {
+      /* Busy contract: an unreadable size reports 0, never a throw into
+       * maintenance callers. Corruption keeps the fatal recovery. */
+      $this->handle_write_failure( 'sqlite_get_size', $ex );
+
+      return 0;
+    }
 
     return (int) $result;
   }
@@ -1503,8 +1511,9 @@ class WP_Object_Cache {
     $object_cache = self::OBJECT_CACHE_TABLE;
     $offset       = $this->noexpire_timestamp_offset;
     $sql          = "SELECT name, LENGTH(value) + LENGTH(name) length, expires FROM $object_cache";
-    $stmt         = $this->sqlite->prepare( $sql );
+    $resultset    = null;
     try {
+      $stmt      = $this->sqlite->prepare( $sql );
       $resultset = $stmt->execute();
       while ( true ) {
         $row = $resultset->fetchArray( SQLITE3_ASSOC );
@@ -1521,16 +1530,21 @@ class WP_Object_Cache {
         }
         yield $row;
       }
+    } catch ( Exception $ex ) {
+      /* Busy contract: an unreadable usage scan yields nothing. */
+      $this->handle_write_failure( 'sqlite_load_usages', $ex );
+
+      return;
     } finally {
-      $resultset->finalize();
+      if ( $resultset ) {
+        $resultset->finalize();
+      }
     }
   }
 
   public function sqlite_sizes() {
     $object_stats = self::OBJECT_STATS_TABLE;
-    $this->maybe_create_stats_table( $object_stats );
-
-    $items = array(
+    $items        = array(
       'page_size'   => 'PRAGMA page_size;',
       'free_pages'  => 'PRAGMA freelist_count;',
       'total_pages' => 'PRAGMA page_count;',
@@ -1539,14 +1553,23 @@ class WP_Object_Cache {
       'mmap_size'   => "PRAGMA mmap_size;",
     );
 
-    $result = array();
-    foreach ( $items as $item => $query ) {
-      $stmt      = $this->sqlite->prepare( $query );
-      $resultset = $stmt->execute();
-      $row       = $resultset->fetchArray( SQLITE3_NUM );
-      $val       = (int) $row[0];
-      $resultset->finalize();
-      $result [ $item ] = $val;
+    try {
+      $this->maybe_create_stats_table( $object_stats );
+
+      $result = array();
+      foreach ( $items as $item => $query ) {
+        $stmt      = $this->sqlite->prepare( $query );
+        $resultset = $stmt->execute();
+        $row       = $resultset->fetchArray( SQLITE3_NUM );
+        $val       = (int) $row[0];
+        $resultset->finalize();
+        $result [ $item ] = $val;
+      }
+    } catch ( Exception $ex ) {
+      /* Busy contract: unreadable sizes report the zeroed array. */
+      $this->handle_write_failure( 'sqlite_sizes', $ex );
+
+      return array_fill_keys( array_keys( $items ), 0 );
     }
 
     return $result;
@@ -1557,18 +1580,25 @@ class WP_Object_Cache {
    *
    * Object sizes are the summed lengths of name, value, and timestamp, and ignore index overhead.
    *
-   * @return SQLite3Result Resultset containing length/timestamp rows.
+   * @return SQLite3Result|false Resultset containing length/timestamp rows, or false when the read was refused (busy).
    * @throws Exception Announce SQLite failure.
    * @noinspection SqlResolve
    */
   private function sqlite_load_sizes() {
-    $object_cache = self::OBJECT_CACHE_TABLE;
-    $offset       = $this->noexpire_timestamp_offset;
-    $sql          =
-      "SELECT SUM(LENGTH(value) + LENGTH(name) + 6) length, ((expires+15)/16)*16 expires FROM $object_cache WHERE expires >= $offset GROUP BY ((expires+15)/16)*16 ORDER BY ((expires+15)/16)*16";
-    $stmt         = $this->sqlite->prepare( $sql );
+    try {
+      $object_cache = self::OBJECT_CACHE_TABLE;
+      $offset       = $this->noexpire_timestamp_offset;
+      $sql          =
+        "SELECT SUM(LENGTH(value) + LENGTH(name) + 6) length, ((expires+15)/16)*16 expires FROM $object_cache WHERE expires >= $offset GROUP BY ((expires+15)/16)*16 ORDER BY ((expires+15)/16)*16";
+      $stmt         = $this->sqlite->prepare( $sql );
 
-    return $stmt->execute();
+      return $stmt->execute();
+    } catch ( Exception $ex ) {
+      /* Busy contract: false, which the caller already treats as nothing to do. */
+      $this->handle_write_failure( 'sqlite_load_sizes', $ex );
+
+      return false;
+    }
   }
 
   /**
@@ -1580,10 +1610,11 @@ class WP_Object_Cache {
    */
   public function sqlite_load_statistics() {
     $object_stats = self::OBJECT_STATS_TABLE;
-    $this->maybe_create_stats_table( $object_stats );
-    $sql  = "SELECT value FROM $object_stats;";
-    $stmt = $this->sqlite->prepare( $sql );
+    $resultset    = null;
     try {
+      $this->maybe_create_stats_table( $object_stats );
+      $sql       = "SELECT value FROM $object_stats;";
+      $stmt      = $this->sqlite->prepare( $sql );
       $resultset = $stmt->execute();
       while ( true ) {
         $row = $resultset->fetchArray( SQLITE3_NUM );
@@ -1593,8 +1624,15 @@ class WP_Object_Cache {
         $value = $this->decode( $row[0] );
         yield (object) $value;
       }
+    } catch ( Exception $ex ) {
+      /* Busy contract: an unreadable statistics scan yields nothing. */
+      $this->handle_write_failure( 'sqlite_load_statistics', $ex );
+
+      return;
     } finally {
-      $resultset->finalize();
+      if ( $resultset ) {
+        $resultset->finalize();
+      }
     }
   }
 
