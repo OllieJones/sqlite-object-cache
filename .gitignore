@@ -4,3 +4,4 @@
 **/hidden-test-treeshake/
 
 /vendor/
+/.phpunit.result.cache

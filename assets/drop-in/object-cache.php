@@ -509,9 +509,9 @@ class WP_Object_Cache {
    */
   private $retries = 6;
   /**
-   * @var int Starting delay time before retrying. Doubles every retry.
+   * @var int Starting delay time before retrying, in microseconds. Doubles every retry.
    */
-  private $retry_time = 64;
+  private $retry_time_us = 64000;
    /**
    * Constructor for SQLite Object Cache.
    *
@@ -608,7 +608,7 @@ class WP_Object_Cache {
 
     $exception = null;
     $retries    = $this->retries;
-    $retry_time = $this->retry_time;
+    $retry_time = $this->retry_time_us;
     $this->begin_immmediate = $immediate;
 
     while ( $retries -- > 0 ) {
@@ -1859,7 +1859,7 @@ class WP_Object_Cache {
     $exception  = null;
     $expires    = $expire ?: $this->noexpire_timestamp_offset;
     $retries    = $this->retries;
-    $retry_time = $this->retry_time;
+    $retry_time = $this->retry_time_us;
     while ( $retries -- > 0 ) {
       try {
         if ( ! $this->actual_put_by_name( $name, $this->encode( $data ), $expires, $only_if_absent ) ) {
@@ -2524,7 +2524,7 @@ class WP_Object_Cache {
   private function delete_by_name( $name ) {
     $exception                              = null;
     $retries                                = $this->retries;
-    $retry_time                             = $this->retry_time;
+    $retry_time                             = $this->retry_time_us;
     $stmt                                   = $this->deleteone_stmt;
     $this->not_in_persistent_cache[ $name ] = true;
     $start                                  = hrtime( true );
