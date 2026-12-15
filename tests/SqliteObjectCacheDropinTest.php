@@ -2046,4 +2046,138 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * A selective flush that fails partway must
+	 * not keep serving landed-batch keys locally. With an
+	 * unflushable group configured and 130 flushable keys, a
+	 * trigger aborts the second 64-row delete batch at its
+	 * sentinel key: the first batch has already landed
+	 * persistently. The refused flush returns false, a
+	 * non-force get for a primed first-batch key then misses
+	 * (local state resynced to the landed deletion), a fresh
+	 * read confirms the landing, the aborted batch's keys
+	 * remain, and the unflushable group key survives.
+	 */
+	public function testSelectiveFlushPartialFailureResyncsLocalState(): void {
+		foreach ( $this->encodings() as $encoding ) {
+			$seed = array();
+			for ( $i = 1; $i <= 130; ++$i ) {
+				$seed[] = array(
+					'key'   => sprintf( 'k%03d', $i ),
+					'value' => sprintf( 'val%03d', $i ),
+					'group' => 'stuff',
+				);
+			}
+			$seed[] = array(
+				'key'   => 'keepkey',
+				'value' => 'keepval',
+				'group' => 'keep',
+			);
+			$cache  = $this->initCache( $encoding, $seed );
+			$result = $this->runOps(
+				$encoding,
+				$cache['db_file'],
+				array(
+					array(
+						'op'     => 'call_method',
+						'method' => 'add_unflushable_groups',
+						'args'   => array( array( 'keep' ) ),
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'k001',
+						'group' => 'stuff',
+						'force' => true,
+					),
+					array(
+						'op'  => 'sql_exec',
+						'sql' => "CREATE TRIGGER flush_sentinel BEFORE DELETE ON object_cache WHEN OLD.name = 'stuff|k100' BEGIN SELECT RAISE(ABORT, 'flush sentinel'); END",
+					),
+					array(
+						'op' => 'flush',
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'k001',
+						'group' => 'stuff',
+						'force' => false,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'k100',
+						'group' => 'stuff',
+						'force' => false,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'keepkey',
+						'group' => 'keep',
+						'force' => false,
+					),
+					array(
+						'op'  => 'sql_exec',
+						'sql' => 'DROP TRIGGER IF EXISTS flush_sentinel',
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'k001',
+						'group' => 'stuff',
+						'force' => true,
+					),
+					array(
+						'op' => 'flush',
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'k100',
+						'group' => 'stuff',
+						'force' => true,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'keepkey',
+						'group' => 'keep',
+						'force' => true,
+					),
+				),
+				array( 'selective_flush' => true )
+			);
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' selective flush worker stays alive through the refused flush' );
+
+			$prime = $this->opLine( $result['lines'], 1 );
+			$this->assertNotNull( $prime, $encoding . ' priming get prints its line' );
+			$this->assertSame( 'val001', $prime['value'], $encoding . ' priming read loads the first-batch key locally' );
+
+			$flush = $this->opLine( $result['lines'], 3 );
+			$this->assertNotNull( $flush, $encoding . ' selective flush prints its line' );
+			$this->assertTrue( $flush['ok'], $encoding . ' selective flush does not throw on the aborted batch (error: ' . (string) ( $flush['message'] ?? '' ) . ')' );
+			$this->assertFalse( $flush['value'], $encoding . ' selectively refused flush returns false (raw type ' . (string) $flush['type'] . ')' );
+
+			$landed = $this->opLine( $result['lines'], 4 );
+			$this->assertNotNull( $landed, $encoding . ' landed-key get prints its line' );
+			$this->assertFalse(
+				$landed['value'],
+				$encoding . ' non-force get for a landed first-batch key misses after the partial flush (raw type ' . (string) $landed['type'] . ', raw value ' . (string) $landed['value'] . ')'
+			);
+			$aborted = $this->opLine( $result['lines'], 5 );
+			$this->assertNotNull( $aborted, $encoding . ' aborted-batch get prints its line' );
+			$this->assertSame( 'val100', $aborted['value'], $encoding . ' aborted-batch key remains readable' );
+			$keep = $this->opLine( $result['lines'], 6 );
+			$this->assertNotNull( $keep, $encoding . ' unflushable get prints its line' );
+			$this->assertSame( 'keepval', $keep['value'], $encoding . ' unflushable group key survives the selective flush' );
+			$fresh = $this->opLine( $result['lines'], 8 );
+			$this->assertNotNull( $fresh, $encoding . ' fresh landed-key get prints its line' );
+			$this->assertFalse( $fresh['value'], $encoding . ' fresh read confirms the first batch landed persistently' );
+			$second_flush = $this->opLine( $result['lines'], 9 );
+			$this->assertNotNull( $second_flush, $encoding . ' untriggered selective flush prints its line' );
+			$this->assertTrue( $second_flush['value'], $encoding . ' selective flush succeeds once the trigger is dropped' );
+			$flushed = $this->opLine( $result['lines'], 10 );
+			$this->assertNotNull( $flushed, $encoding . ' post-success-flush get prints its line' );
+			$this->assertFalse( $flushed['value'], $encoding . ' successful selective flush removes the remaining flushable keys' );
+			$kept = $this->opLine( $result['lines'], 11 );
+			$this->assertNotNull( $kept, $encoding . ' post-success-flush unflushable get prints its line' );
+			$this->assertSame( 'keepval', $kept['value'], $encoding . ' successful selective flush still preserves the unflushable group' );
+		}
+	}
+
 }
