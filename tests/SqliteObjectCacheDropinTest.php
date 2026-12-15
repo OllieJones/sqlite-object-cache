@@ -1021,4 +1021,92 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Pin: the expires boundary is exclusive.
+	 * A row expiring exactly at the request start time is
+	 * reader-expired everywhere: incr must not revive or
+	 * increment it, the get_multiple range scan must report it
+	 * missing (and not pollute the local cache with it), and a
+	 * following plain get must still miss - while the live
+	 * neighbouring integer key reads normally. The boundary is
+	 * set through a worker op to the worker's own start time,
+	 * the same instant the reader statements were prepared with.
+	 */
+	public function testExpiresBoundaryIsExclusive(): void {
+		$encodings = $this->encodings();
+		foreach ( $encodings as $encoding ) {
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'counter',
+						'value' => 5,
+						'group' => 'default',
+					),
+					array(
+						'key'   => 1,
+						'value' => 10,
+						'group' => 'default',
+					),
+					array(
+						'key'   => 2,
+						'value' => 20,
+						'group' => 'default',
+					),
+				)
+			);
+			$result = $this->runOps(
+				$encoding,
+				$cache['db_file'],
+				array(
+					array(
+						'op'    => 'expire_at_start',
+						'key'   => 'counter',
+						'group' => 'default',
+					),
+					array(
+						'op'  => 'incr',
+						'key' => 'counter',
+					),
+					array(
+						'op'    => 'expire_at_start',
+						'key'   => 1,
+						'group' => 'default',
+					),
+					array(
+						'op'    => 'get_multiple',
+						'keys'  => array( 1, 2 ),
+						'force' => false,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 1,
+						'force' => false,
+					),
+				)
+			);
+			$this->assertSame( 0, $result['exit'], $encoding . ' boundary worker exits cleanly; stderr: ' . $result['stderr'] );
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' boundary worker prints its done line' );
+
+			$incr = $this->opLine( $result['lines'], 1 );
+			$this->assertNotNull( $incr, $encoding . ' boundary incr prints its line' );
+			$this->assertFalse(
+				$incr['value'],
+				$encoding . ' incr does not increment a row expiring at the start time (raw type ' . (string) $incr['type'] . ', raw value ' . (string) $incr['value'] . ')'
+			);
+
+			$multi = $this->opLine( $result['lines'], 3 );
+			$this->assertNotNull( $multi, $encoding . ' boundary get_multiple prints its line' );
+			$this->assertFalse( $multi['value'][1] ?? null, $encoding . ' get_multiple reports the boundary integer key missing' );
+			$this->assertSame( 20, (int) ( $multi['value'][2] ?? 0 ), $encoding . ' get_multiple still reads the live neighbour key (raw value ' . (string) ( $multi['value'][2] ?? 'null' ) . ')' );
+
+			$get = $this->opLine( $result['lines'], 4 );
+			$this->assertNotNull( $get, $encoding . ' following plain get prints its line' );
+			$this->assertFalse(
+				$get['value'],
+				$encoding . ' plain get after the range scan still misses the boundary key (raw type ' . (string) $get['type'] . ', raw value ' . (string) $get['value'] . ')'
+			);
+		}
+	}
+
 }
