@@ -2070,6 +2070,15 @@ class WP_Object_Cache {
     $result = $this->put_by_name( $name, $data, $expire );
     $this->insert_times[] = hrtime( true ) - $start;
 
+    if ( ! $result ) {
+      /* The persistent write was refused: drop the local copy that was
+       * never stored and forget any not-in-persistent mark, so the next
+       * read reloads the persistent value instead of this request's
+       * unwritten one. */
+      unset( $this->cache[ $name ] );
+      unset( $this->not_in_persistent_cache[ $name ] );
+    }
+
     return $result;
   }
 
@@ -2695,7 +2704,15 @@ class WP_Object_Cache {
     $name = $this->normalize_name( $key, $group );
     unset ( $this->cache[ $name ] );
 
-    return $this->delete_by_name( $name );
+    $deleted = $this->delete_by_name( $name );
+    if ( ! $deleted ) {
+      /* The persistent row still exists: forget the not-in-persistent mark
+       * the failed attempt recorded, so the next read reloads the row
+       * instead of reporting a false miss. */
+      unset( $this->not_in_persistent_cache[ $name ] );
+    }
+
+    return $deleted;
   }
 
   /**
