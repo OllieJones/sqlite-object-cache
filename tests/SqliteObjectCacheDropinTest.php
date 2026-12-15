@@ -1940,4 +1940,110 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Maintenance read paths classify busy
+	 * instead of throwing. Under a DELETE-mode exclusive lock
+	 * past the busy timeout (worker constructed and primed
+	 * before the holder locks): sqlite_get_size returns 0,
+	 * sqlite_sizes returns the zeroed sizes array,
+	 * sqlite_load_usages and sqlite_load_statistics yield no
+	 * rows, and the private sqlite_load_sizes reports false -
+	 * none of them throws, and the cache file survives. The
+	 * Temp directories are created with 0700 permissions.
+	 */
+	public function testMaintenanceReadsReturnSafeDefaultsOnBusyLock(): void {
+		foreach ( $this->encodings() as $encoding ) {
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'counter',
+						'value' => 5,
+						'group' => 'default',
+					),
+				),
+				array( 'journal_mode' => 'DELETE' )
+			);
+			$result = $this->runOpsWithHolder(
+				$encoding,
+				$cache['db_file'],
+				$cache['sqlite_path'],
+				array(
+					array(
+						'op'    => 'get',
+						'key'   => 'counter',
+						'force' => true,
+					),
+					array(
+						'op'   => 'signal_file',
+						'path' => '{signal}',
+					),
+					array(
+						'op'   => 'wait_file',
+						'path' => '{go}',
+					),
+					array(
+						'op'     => 'call_method',
+						'method' => 'sqlite_get_size',
+					),
+					array(
+						'op'     => 'call_method',
+						'method' => 'sqlite_sizes',
+					),
+					array(
+						'op'     => 'call_method',
+						'method' => 'sqlite_load_usages',
+					),
+					array(
+						'op'     => 'call_method',
+						'method' => 'sqlite_load_statistics',
+					),
+					array(
+						'op'     => 'call_method',
+						'method' => 'sqlite_load_sizes',
+					),
+				),
+				array(
+					'timeout_ms'   => 50,
+					'journal_mode' => 'DELETE',
+				)
+			);
+			$this->assertSame( 0, $result['exit'], $encoding . ' maintenance-read worker exits cleanly; stderr: ' . $result['stderr'] );
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' worker stays alive through every locked maintenance read' );
+			$this->assertFileExists( $cache['sqlite_path'], $encoding . ' cache file still exists after the locked maintenance reads' );
+
+			$expectations = array(
+				3 => array( 'sqlite_get_size', 0 ),
+				4 => array(
+					'sqlite_sizes',
+					array(
+						'page_size'   => 0,
+						'free_pages'  => 0,
+						'total_pages' => 0,
+						'stats_items' => 0,
+						'stats_size'  => 0,
+						'mmap_size'   => 0,
+					),
+				),
+				5 => array( 'sqlite_load_usages', 0 ),
+				6 => array( 'sqlite_load_statistics', 0 ),
+				7 => array( 'sqlite_load_sizes', false ),
+			);
+			foreach ( $expectations as $index => $expectation ) {
+				list( $name, $expected ) = $expectation;
+				$line                    = $this->opLine( $result['lines'], $index );
+				$this->assertNotNull( $line, $encoding . ' ' . $name . ' prints its line' );
+				$this->assertTrue(
+					$line['ok'],
+					$encoding . ' ' . $name . ' does not throw under the exclusive lock (error: ' . (string) ( $line['class'] ?? '' ) . ' ' . (string) ( $line['message'] ?? '' ) . ')'
+				);
+				$this->assertSame(
+					$expected,
+					$line['value'],
+					$encoding . ' ' . $name . ' returns its safe busy default under the lock (raw type ' . (string) $line['type'] . ', raw value ' . (string) json_encode( $line['value'] ) . ')'
+				);
+			}
+		}
+	}
+
 }
