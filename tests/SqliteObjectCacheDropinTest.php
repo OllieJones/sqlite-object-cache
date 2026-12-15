@@ -391,29 +391,23 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 			$this->assertSame( 0, $failed_total, $encoding . ': no increment may return false' );
 			$this->assertSame( 100, $ok_total, $encoding . ': every increment reports success' );
 
-			/* Fresh read-back here is serialize-only: the igbinary
-			 * fresh read of an atomic-UPDATE-written value depends
-			 * on the BLOB storage class, which is pinned separately
-			 * by the blob test added with that change. */
-			if ( 'serialize' === $encoding ) {
-				$read = $this->runWorker(
-					'get_value',
-					$cache['db_file'],
-					$encoding,
-					array(
-						'key'   => 'counter',
-						'group' => 'default',
-						'force' => true,
-					)
-				);
-				$get  = $this->findEvent( $read['lines'], 'get' );
-				$this->assertNotNull( $get, $encoding . ' fresh read-back prints its line; stderr: ' . $read['stderr'] );
-				$this->assertSame(
-					100,
-					(int) $get['value'],
-					$encoding . ': fresh read-back is numeric 100 (raw type ' . (string) $get['type'] . ', raw value ' . (string) $get['value'] . ')'
-				);
-			}
+			$read = $this->runWorker(
+				'get_value',
+				$cache['db_file'],
+				$encoding,
+				array(
+					'key'   => 'counter',
+					'group' => 'default',
+					'force' => true,
+				)
+			);
+			$get  = $this->findEvent( $read['lines'], 'get' );
+			$this->assertNotNull( $get, $encoding . ' fresh read-back prints its line; stderr: ' . $read['stderr'] );
+			$this->assertSame(
+				100,
+				(int) $get['value'],
+				$encoding . ': fresh read-back is numeric 100 (raw type ' . (string) $get['type'] . ', raw value ' . (string) $get['value'] . ')'
+			);
 		}
 	}
 
@@ -740,6 +734,81 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 			$a = $this->opLine( $read['lines'], 1 );
 			$this->assertNotNull( $a, $encoding . ' post-release a read prints its line' );
 			$this->assertFalse( $a['value'], $encoding . ' refused add_multiple stored nothing' );
+		}
+	}
+
+	/**
+	 * Pin: an incremented value is stored as a
+	 * BLOB, like every put_by_name write. The atomic UPDATE sets
+	 * the column from the SQL function result; without an
+	 * explicit cast that result is TEXT, and igbinary payloads
+	 * (which contain NUL bytes) truncate at the first NUL under
+	 * TEXT length and fetch semantics - typeof text and length
+	 * 0 on the host reproduction, fresh read false - even where
+	 * a given PHP build fetches the bytes back intact. The pin
+	 * is the storage class itself plus the fresh-process
+	 * numeric read-back, in both encodings.
+	 */
+	public function testIncrementStoresValueAsBlob(): void {
+		$encodings = $this->encodings();
+		foreach ( $encodings as $encoding ) {
+			$cache = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'counter',
+						'value' => 0,
+						'group' => 'default',
+					),
+				)
+			);
+			$write = $this->runOps(
+				$encoding,
+				$cache['db_file'],
+				array(
+					array(
+						'op'  => 'incr',
+						'key' => 'counter',
+					),
+					array(
+						'op'  => 'incr',
+						'key' => 'counter',
+					),
+					array(
+						'op'  => 'incr',
+						'key' => 'counter',
+					),
+					array(
+						'op'  => 'typeof_value',
+						'key' => 'counter',
+					),
+				)
+			);
+			$this->assertSame( 0, $write['exit'], $encoding . ' increment worker exits cleanly; stderr: ' . $write['stderr'] );
+			$typeof_line = $this->opLine( $write['lines'], 3 );
+			$this->assertNotNull( $typeof_line, $encoding . ' typeof op prints its line' );
+			$this->assertSame(
+				'blob',
+				$typeof_line['value'],
+				$encoding . ': incremented value storage class is blob (raw type ' . (string) $typeof_line['type'] . ', raw value ' . (string) $typeof_line['value'] . ')'
+			);
+
+			$read = $this->runWorker(
+				'get_value',
+				$cache['db_file'],
+				$encoding,
+				array(
+					'key'   => 'counter',
+					'force' => true,
+				)
+			);
+			$get  = $this->findEvent( $read['lines'], 'get' );
+			$this->assertNotNull( $get, $encoding . ' fresh read-back prints its line' );
+			$this->assertSame(
+				3,
+				(int) $get['value'],
+				$encoding . ': fresh read-back after three increments is numeric 3 (raw type ' . (string) $get['type'] . ', raw value ' . (string) $get['value'] . ')'
+			);
 		}
 	}
 
