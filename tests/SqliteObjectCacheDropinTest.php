@@ -1417,4 +1417,166 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Pin: batch multiples are honest per
+	 * key when their transaction rolls back. A trigger raises
+	 * ROLLBACK on the sentinel key, dooming every earlier key
+	 * recorded true in the same batch transaction (and the
+	 * final COMMIT then has no transaction to commit). For each
+	 * batch method: no key may report true unless a fresh
+	 * read-back shows its intended persisted state, and the
+	 * keys before the sentinel must report false.
+	 */
+	public function testBatchResultsStayHonestWhenTransactionRollsBack(): void {
+		$encodings      = $this->encodings();
+		$insert_trigger = "CREATE TRIGGER batch_sentinel BEFORE INSERT ON object_cache WHEN NEW.name = 'default|sentinel' BEGIN SELECT RAISE(ROLLBACK, 'batch sentinel'); END";
+		$delete_trigger = "CREATE TRIGGER batch_sentinel BEFORE DELETE ON object_cache WHEN OLD.name = 'default|dsentinel' BEGIN SELECT RAISE(ROLLBACK, 'batch sentinel'); END";
+		$drop_trigger   = 'DROP TRIGGER IF EXISTS batch_sentinel';
+
+		foreach ( $encodings as $encoding ) {
+			// set_multiple and add_multiple share the insert trigger shape.
+			foreach ( array( 'set_multiple', 'add_multiple' ) as $method ) {
+				$cache  = $this->initCache( $encoding, array() );
+				$result = $this->runOps(
+					$encoding,
+					$cache['db_file'],
+					array(
+						array(
+							'op'  => 'sql_exec',
+							'sql' => $insert_trigger,
+						),
+						array(
+							'op'   => $method,
+							'data' => array(
+								'k1'       => 'v1',
+								'k2'       => 'v2',
+								'sentinel' => 'boom',
+								'k4'       => 'v4',
+							),
+						),
+						array(
+							'op'  => 'sql_exec',
+							'sql' => $drop_trigger,
+						),
+						array(
+							'op'    => 'get',
+							'key'   => 'k1',
+							'force' => true,
+						),
+						array(
+							'op'    => 'get',
+							'key'   => 'k2',
+							'force' => true,
+						),
+						array(
+							'op'    => 'get',
+							'key'   => 'k4',
+							'force' => true,
+						),
+					)
+				);
+				$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' ' . $method . ' worker stays alive through the rollback' );
+				$batch = $this->opLine( $result['lines'], 1 );
+				$this->assertNotNull( $batch, $encoding . ' ' . $method . ' prints its batch line' );
+				$this->assertTrue( $batch['ok'], $encoding . ' ' . $method . ' does not throw on the rollback trigger; error: ' . (string) ( $batch['message'] ?? '' ) );
+				$this->assertFalse( $batch['value']['k1'] ?? null, $encoding . ' ' . $method . ' does not claim k1 succeeded after its batch rolled back (raw batch: ' . (string) json_encode( $batch['value'] ) . ')' );
+				$this->assertFalse( $batch['value']['k2'] ?? null, $encoding . ' ' . $method . ' does not claim k2 succeeded after its batch rolled back' );
+				$this->assertFalse( $batch['value']['sentinel'] ?? null, $encoding . ' ' . $method . ' reports the sentinel key false' );
+				foreach ( array(
+					3 => 'k1',
+					4 => 'k2',
+					5 => 'k4',
+				) as $op_index => $key ) {
+					$get_line = $this->opLine( $result['lines'], $op_index );
+					$this->assertNotNull( $get_line, $encoding . ' ' . $method . ' fresh get for ' . $key . ' prints its line' );
+					if ( true === ( $batch['value'][ $key ] ?? null ) ) {
+						$this->assertSame(
+							'v' . substr( $key, 1 ),
+							$get_line['value'],
+							$encoding . ' ' . $method . ' reported ' . $key . ' true and the fresh read agrees'
+						);
+					}
+				}
+			}
+
+			// delete_multiple against the delete trigger.
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'dk1',
+						'value' => 'dv1',
+						'group' => 'default',
+					),
+					array(
+						'key'   => 'dk2',
+						'value' => 'dv2',
+						'group' => 'default',
+					),
+					array(
+						'key'   => 'dsentinel',
+						'value' => 'dboom',
+						'group' => 'default',
+					),
+					array(
+						'key'   => 'dk4',
+						'value' => 'dv4',
+						'group' => 'default',
+					),
+				)
+			);
+			$result = $this->runOps(
+				$encoding,
+				$cache['db_file'],
+				array(
+					array(
+						'op'  => 'sql_exec',
+						'sql' => $delete_trigger,
+					),
+					array(
+						'op'   => 'delete_multiple',
+						'keys' => array( 'dk1', 'dk2', 'dsentinel', 'dk4' ),
+					),
+					array(
+						'op'  => 'sql_exec',
+						'sql' => $drop_trigger,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'dk1',
+						'force' => true,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'dk2',
+						'force' => true,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'dk4',
+						'force' => true,
+					),
+				)
+			);
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' delete_multiple worker stays alive through the rollback' );
+			$batch = $this->opLine( $result['lines'], 1 );
+			$this->assertNotNull( $batch, $encoding . ' delete_multiple prints its batch line' );
+			$this->assertTrue( $batch['ok'], $encoding . ' delete_multiple does not throw on the rollback trigger; error: ' . (string) ( $batch['message'] ?? '' ) );
+			$this->assertFalse( $batch['value']['dk1'] ?? null, $encoding . ' delete_multiple does not claim dk1 succeeded after its batch rolled back (raw batch: ' . (string) json_encode( $batch['value'] ) . ')' );
+			$this->assertFalse( $batch['value']['dk2'] ?? null, $encoding . ' delete_multiple does not claim dk2 succeeded after its batch rolled back' );
+			$this->assertFalse( $batch['value']['dsentinel'] ?? null, $encoding . ' delete_multiple reports the sentinel key false' );
+			foreach ( array(
+				3 => 'dk1',
+				4 => 'dk2',
+				5 => 'dk4',
+			) as $op_index => $key ) {
+				$get_line = $this->opLine( $result['lines'], $op_index );
+				$this->assertNotNull( $get_line, $encoding . ' delete_multiple fresh get for ' . $key . ' prints its line' );
+				if ( true === ( $batch['value'][ $key ] ?? null ) ) {
+					$this->assertFalse( $get_line['value'], $encoding . ' delete_multiple reported ' . $key . ' true and the fresh read agrees it is gone' );
+				}
+			}
+		}
+	}
+
 }
