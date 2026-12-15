@@ -3263,11 +3263,9 @@ class WP_Object_Cache {
         /* @noinspection SqlConstantCondition, SqlConstantExpression */
         $limit = self::TRANSACTION_SIZE_LIMIT;
         $hit   = $limit;
-        if ( ! $this->checkpoint() ) {
-          $this->resync_after_refused_flush();
-
-          return false;
-        }
+        /* Best-effort housekeeping before the delete: a refused checkpoint
+         * is logged inside checkpoint() and does not refuse the flush. */
+        $this->checkpoint();
         $sql = 'DELETE FROM ' . $this->cache_table_name . ' WHERE name IN (SELECT name FROM ' . $this->cache_table_name . ' WHERE ' . implode( ' AND ', $clauses ) . ' LIMIT ' . $limit . ');';
         while ( $hit >= $limit ) {
           $this->sqlite->exec( $sql );
@@ -3284,9 +3282,12 @@ class WP_Object_Cache {
       $this->apcu_clear_cache();
       $this->cache                   = array();
       $this->not_in_persistent_cache = array();
-      if ( ! $this->checkpoint( 'TRUNCATE' ) ) {
-        return false;
-      }
+      /* Flush checkpoint contract: once the DELETE has landed the flush
+       * has happened, so checkpointing is best-effort housekeeping from
+       * here (a refusal is logged inside checkpoint()) - mirroring how
+       * flush(true) below ignores a refused vacuum. The flush verdict is
+       * decided by the delete, never by its checkpoints. */
+      $this->checkpoint( 'TRUNCATE' );
       $this->sqlite->exec( 'PRAGMA optimize' );
 
       if ( $vacuum ) {
@@ -3609,12 +3610,24 @@ class WP_Object_Cache {
   private function checkpoint( $arg = 'RESTART' ) {
     $start = hrtime( true );
     try {
-      $this->sqlite->exec( "PRAGMA wal_checkpoint($arg)" );
+      $stmt   = $this->sqlite->prepare( "PRAGMA wal_checkpoint($arg)" );
+      $result = $stmt->execute();
+      $row    = $result->fetchArray( SQLITE3_NUM );
+      $result->finalize();
     } catch ( Exception $ex ) {
       /* A refused checkpoint (busy past the timeout) is housekeeping lost,
        * not a failed request: log it, classify corruption as fatal, and
        * report false so callers like close() and vacuum() stay alive. */
       $this->handle_write_failure( 'checkpoint', $ex );
+
+      return false;
+    }
+    if ( $row && 1 === (int) $row[0] ) {
+      /* Refused without an exception: a reader snapshot blocks the
+       * checkpoint (busy column 1) while the statement itself succeeds.
+       * Log the refusal and report false; callers decide what a refused
+       * checkpoint means for their operation. */
+      $this->error_log( 'checkpoint refused (busy): wal_checkpoint(' . $arg . ') could not complete' );
 
       return false;
     }
