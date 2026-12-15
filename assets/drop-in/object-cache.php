@@ -100,6 +100,11 @@ class WP_Object_Cache {
   const INTKEY_SENTINEL = "\x1f"; /* Only one character allowed here. */
   const SQLITE_TIMEOUT = 5000;
   const SQLITE_BUSY_TIMEOUT = 5000;
+  /* SQLite result codes the busy/corruption classifiers match on. */
+  const SQLITE_BUSY = 5;
+  const SQLITE_LOCKED = 6;
+  const SQLITE_CORRUPT = 11;
+  const SQLITE_NOTADB = 26;
   const SQLITE_FILENAME = '.ht.object-cache.sqlite';
   const JOURNAL_MODE = 'WAL';  /* or 'MEMORY' */
   const TRANSACTION_SIZE_LIMIT = 64;
@@ -643,12 +648,26 @@ class WP_Object_Cache {
     if ( false !== strpos( $message, 'database is locked' ) || false !== strpos( $message, 'database table is locked' ) ) {
       return true;
     }
+    $codes = $this->error_codes( $ex );
+
+    return in_array( self::SQLITE_BUSY, $codes, true ) || in_array( self::SQLITE_LOCKED, $codes, true );
+  }
+
+  /**
+   * The SQLite result codes an exception carries: its own code plus the
+   * connection's last error code when a connection exists.
+   *
+   * @param Exception $ex The exception to read codes from.
+   *
+   * @return int[]
+   */
+  private function error_codes( $ex ) {
     $codes = array( (int) $ex->getCode() );
     if ( $this->sqlite ) {
       $codes[] = (int) $this->sqlite->lastErrorCode();
     }
 
-    return in_array( 5, $codes, true ) || in_array( 6, $codes, true );
+    return $codes;
   }
 
   /**
@@ -668,12 +687,9 @@ class WP_Object_Cache {
          || false !== strpos( $message, 'not a database' ) ) {
       return true;
     }
-    $codes = array( (int) $ex->getCode() );
-    if ( $this->sqlite ) {
-      $codes[] = (int) $this->sqlite->lastErrorCode();
-    }
+    $codes = $this->error_codes( $ex );
 
-    return in_array( 11, $codes, true ) || in_array( 26, $codes, true );
+    return in_array( self::SQLITE_CORRUPT, $codes, true ) || in_array( self::SQLITE_NOTADB, $codes, true );
   }
 
   /**
@@ -2875,15 +2891,17 @@ class WP_Object_Cache {
     $stmt                                   = $this->deleteone_stmt;
     $this->not_in_persistent_cache[ $name ] = true;
     $start                                  = hrtime( true );
-    if ( $this->apcu_active ) {
-      apcu_delete( $this->apcusalt . $name );
-    }
     while ( $retries -- > 0 ) {
       try {
         $stmt->bindValue( ':name', $name, SQLITE3_TEXT );
         $result = $stmt->execute();
         $result->finalize();
         $this->delete_times[] = hrtime( true ) - $start;
+        if ( $this->apcu_active ) {
+          /* Only now that the persistent row is gone: a refused delete
+           * leaves the APCu copy consistent with the surviving row. */
+          apcu_delete( $this->apcusalt . $name );
+        }
 
         return true;
       } catch ( Exception $ex ) {
@@ -3088,10 +3106,6 @@ class WP_Object_Cache {
    */
   public function flush( $vacuum = false ) {
     try {
-      $this->apcu_clear_cache();
-      $this->cache                   = array();
-      $this->not_in_persistent_cache = array();
-
       $selective =
         defined( 'WP_SQLITE_OBJECT_CACHE_SELECTIVE_FLUSH' ) ? WP_SQLITE_OBJECT_CACHE_SELECTIVE_FLUSH : null;
 
@@ -3104,7 +3118,9 @@ class WP_Object_Cache {
         /* @noinspection SqlConstantCondition, SqlConstantExpression */
         $limit = self::TRANSACTION_SIZE_LIMIT;
         $hit   = $limit;
-        $this->checkpoint();
+        if ( ! $this->checkpoint() ) {
+          return false;
+        }
         $sql = 'DELETE FROM ' . $this->cache_table_name . ' WHERE name IN (SELECT name FROM ' . $this->cache_table_name . ' WHERE ' . implode( ' AND ', $clauses ) . ' LIMIT $limit);';
         while ( $hit >= $limit ) {
           $this->sqlite->exec( $sql );
@@ -3115,10 +3131,20 @@ class WP_Object_Cache {
         $sql = 'DELETE FROM ' . $this->cache_table_name . ';';
         $this->sqlite->exec( $sql );
       }
-      $this->checkpoint( 'TRUNCATE' );
+      /* The persistent rows are gone: only now mirror that in the local and
+       * APCu copies, so a refused flush leaves every layer consistent with
+       * the rows that are still there. */
+      $this->apcu_clear_cache();
+      $this->cache                   = array();
+      $this->not_in_persistent_cache = array();
+      if ( ! $this->checkpoint( 'TRUNCATE' ) ) {
+        return false;
+      }
       $this->sqlite->exec( 'PRAGMA optimize' );
 
       if ( $vacuum ) {
+        /* Housekeeping after a landed flush: a refused vacuum does not
+         * un-flush the rows, so its result does not change this return. */
         $this->vacuum();
       }
     } catch ( Exception $ex ) {
@@ -3174,8 +3200,6 @@ class WP_Object_Cache {
    * @since 6.1.0
    */
   public function flush_group( $group ) {
-    $this->apcu_clear_cache_group( $group );
-
     try {
       $names_to_flush = array();
       $prefix         = $group . '|';
@@ -3188,6 +3212,9 @@ class WP_Object_Cache {
       $stmt->bindValue( ':group', $prefix, SQLITE3_TEXT );
       $result = $stmt->execute();
       $result->finalize();
+      /* Persistent rows are gone: only now clear the APCu copies, so a
+       * refused flush_group leaves APCu consistent with the rows. */
+      $this->apcu_clear_cache_group( $group );
     } catch ( Exception $ex ) {
       /* Busy is not corruption: report false and keep the local entries that
        * still match the persistent rows. Only corruption is fatal here. */
