@@ -361,10 +361,14 @@ switch ( $worker_mode ) {
 		exit( 0 );
 
 	case 'construct_probe':
+		$retry_prop      = property_exists( $cache, 'retry_time_us' ) ? 'retry_time_us' : 'retry_time';
+		$retry_reflect   = new ReflectionProperty( $cache, $retry_prop );
+		$retry_reflect->setAccessible( true );
 		worker_print(
 			array(
-				'event'       => 'constructed',
-				'sqlite_path' => $cache->sqlite_path,
+				'event'         => 'constructed',
+				'sqlite_path'   => $cache->sqlite_path,
+				'retry_time_us' => $retry_reflect->getValue( $cache ),
 			)
 		);
 		exit( 0 );

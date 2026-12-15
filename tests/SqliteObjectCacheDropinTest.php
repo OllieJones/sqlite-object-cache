@@ -1151,6 +1151,28 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 	}
 
 	/**
+	 * Pin: a freshly constructed cache starts its retry
+	 * backoff at 64000 microseconds. The worker probe reads
+	 * the private delay property by reflection without any
+	 * retry_time_ms override, so the constructed default is
+	 * what is asserted (trunk started at 64us under the old
+	 * retry_time name; 64000us is the behaviour change the
+	 * first commit in this branch landed).
+	 */
+	public function testDefaultRetryDelayIs64000Microseconds(): void {
+		$dir     = $this->tempDir( 'sqlite-dropin-retrydefault' );
+		$db_file = $dir . '/cache.sqlite';
+		$result  = $this->runWorker( 'construct_probe', $db_file, 'igbinary', array() );
+		$probe   = $this->findEvent( $result['lines'], 'constructed' );
+		$this->assertNotNull( $probe, 'construct probe prints its constructed line; stderr: ' . $result['stderr'] );
+		$this->assertSame(
+			64000,
+			(int) $probe['retry_time_us'],
+			'constructed cache default retry delay is 64000us, not trunk 64us (raw value ' . (string) ( $probe['retry_time_us'] ?? 'null' ) . ')'
+		);
+	}
+
+	/**
 	 * Pin: flush and flush_group are honest
 	 * about busy failure. Under a held lock past the 50
 	 * millisecond timeout both return false (never a success
