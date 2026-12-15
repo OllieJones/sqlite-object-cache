@@ -1,0 +1,15 @@
+{
+    "name": "olliejones/sqlite-object-cache",
+    "description": "SQLite Object Cache",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "require-dev": {
+        "phpunit/phpunit": "^9.6",
+        "yoast/wp-test-utils": "^1.0"
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "SQLiteObjectCacheTests\\": "tests/"
+        }
+    }
+}
