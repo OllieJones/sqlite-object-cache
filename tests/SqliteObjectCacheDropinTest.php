@@ -2180,4 +2180,95 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * (flush checkpoint contract): under a WAL
+	 * reader snapshot the TRUNCATE checkpoint is refused as a
+	 * busy result row (probe-verified: statement succeeds, busy
+	 * column 1, WAL untruncated). Contract: checkpoint() reports
+	 * the refusal as false and logs it; flush() still returns
+	 * true once its DELETE has landed (checkpointing is
+	 * best-effort housekeeping then, mirroring flush(true)
+	 * ignoring a refused vacuum), and the deletion is proven by
+	 * a fresh read.
+	 */
+	public function testFlushReturnsTrueWhenCheckpointRefused(): void {
+		foreach ( $this->encodings() as $encoding ) {
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'counter',
+						'value' => 5,
+						'group' => 'default',
+					),
+				)
+			);
+			$result = $this->runOpsWithHolder(
+				$encoding,
+				$cache['db_file'],
+				$cache['sqlite_path'],
+				array(
+					array(
+						'op'    => 'get',
+						'key'   => 'counter',
+						'force' => true,
+					),
+					array(
+						'op'   => 'signal_file',
+						'path' => '{signal}',
+					),
+					array(
+						'op'   => 'wait_file',
+						'path' => '{go}',
+					),
+					array(
+						'op'    => 'set',
+						'key'   => 'after-snapshot',
+						'value' => 'written-after-reader',
+					),
+					array(
+						'op'     => 'call_method',
+						'method' => 'checkpoint',
+						'args'   => array( 'TRUNCATE' ),
+					),
+					array(
+						'op' => 'flush',
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'counter',
+						'force' => true,
+					),
+				),
+				array( 'timeout_ms' => 50 ),
+				'reader'
+			);
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' flush worker stays alive under the reader snapshot' );
+
+			$checkpoint = $this->opLine( $result['lines'], 4 );
+			$this->assertNotNull( $checkpoint, $encoding . ' checkpoint probe prints its line' );
+			$this->assertTrue( $checkpoint['ok'], $encoding . ' checkpoint probe does not throw on the refused checkpoint (error: ' . (string) ( $checkpoint['message'] ?? '' ) . ')' );
+			$this->assertFalse(
+				$checkpoint['value'],
+				$encoding . ' checkpoint reports the busy-row refusal as false (raw type ' . (string) $checkpoint['type'] . ', raw value ' . (string) $checkpoint['value'] . ')'
+			);
+			$this->assertStringContainsString(
+				'checkpoint',
+				$result['stderr'],
+				$encoding . ' the checkpoint refusal is logged (worker stderr carries the checkpoint log line)'
+			);
+
+			$flush = $this->opLine( $result['lines'], 5 );
+			$this->assertNotNull( $flush, $encoding . ' flush prints its line' );
+			$this->assertTrue( $flush['ok'], $encoding . ' flush does not throw under the reader snapshot' );
+			$this->assertTrue(
+				$flush['value'],
+				$encoding . ' flush returns true once its DELETE has landed, checkpoint refusal notwithstanding (raw type ' . (string) $flush['type'] . ')'
+			);
+			$get = $this->opLine( $result['lines'], 6 );
+			$this->assertNotNull( $get, $encoding . ' post-flush get prints its line' );
+			$this->assertFalse( $get['value'], $encoding . ' the flush DELETE landed under the reader snapshot' );
+		}
+	}
+
 }
