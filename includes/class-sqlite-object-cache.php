@@ -91,12 +91,14 @@ class SQLite_Object_Cache {
 
     /**
      * Path for the drop-in when it is working.
+     *
      * @var string
      */
     public $dropinfiledest;
 
     /**
      * Path for the drop-in in the plugin tree.
+     *
      * @var string
      */
     public $dropinfilesource;
@@ -138,62 +140,85 @@ class SQLite_Object_Cache {
             /* Health check */
             new SQLite_Object_Cache_Opcache();
 
-            add_action( 'admin_notices', function () {
-                $flushed = get_site_transient( 'sqlite-object-cache-flush-on-update' );
-                if ( $flushed ) {
-                    delete_site_transient( 'sqlite-object-cache-flush-on-update' );
-                    $message = __( 'Flushed the SQLite Object Cache successfully after a software installation or upgrade.', 'sqlite-object-cache' );
-                    ?>
+            add_action(
+                'admin_notices',
+                function () {
+                    $flushed = get_site_transient( 'sqlite-object-cache-flush-on-update' );
+                    if ( $flushed ) {
+                        delete_site_transient( 'sqlite-object-cache-flush-on-update' );
+                        $message = __( 'Flushed the SQLite Object Cache successfully after a software installation or upgrade.', 'sqlite-object-cache' );
+                        ?>
                     <div class="notice notice-success sqlite-object-cache is-dismissible">
                         <p><?php echo esc_html( $message ); ?></p>
                     </div>
-                    <?php
+                        <?php
+                    }
                 }
-            } );
+            );
         }
 
-        add_action( 'admin_init', function () {
-            $this->maybe_update_dropin();
-            $this->maybe_add_hash_config_settings();
-        } );
+        add_action(
+            'admin_init',
+            function () {
+                $this->maybe_update_dropin();
+                $this->maybe_add_hash_config_settings();
+            }
+        );
 
         /* Ensure nothing is cached after software upgrades. */
-        add_action( 'upgrader_process_complete', function () {
-            add_action( 'shutdown', function () {
+        add_action(
+            'upgrader_process_complete',
+            function () {
+                add_action(
+                    'shutdown',
+                    function () {
+                        wp_cache_flush();
+                        set_site_transient( 'sqlite-object-cache-flush-on-update', true, HOUR_IN_SECONDS );
+                    },
+                    999
+                );
                 wp_cache_flush();
-                set_site_transient( 'sqlite-object-cache-flush-on-update', true, HOUR_IN_SECONDS );
-            }, 999 );
-            wp_cache_flush();
-        }, 0 );
-
+            },
+            0
+        );
 
         /* Handle cron cache cleanup, but only on main site. */
         add_action( self::CLEAN_EVENT_HOOK, array( $this, 'clean_job' ), 10, 0 );
         $next_event = wp_next_scheduled( self::CLEAN_EVENT_HOOK );
         if ( false === $next_event && is_main_site() ) {
             wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', self::CLEAN_EVENT_HOOK );
-        } else if (false !== $next_event && is_multisite() && ! is_main_site() ) {
-            wp_unschedule_event ( $next_event, self::CLEAN_EVENT_HOOK);
+        } elseif ( false !== $next_event && is_multisite() && ! is_main_site() ) {
+            wp_unschedule_event( $next_event, self::CLEAN_EVENT_HOOK );
         }
-        /* Handle probabilistic non-cron cleanup, one request in 2500. */
-        /* We don't need cryptographic-grade random numbering here. */
+        /*
+        Handle probabilistic non-cron cleanup, one request in 2500. */
+        /*
+        We don't need cryptographic-grade random numbering here. */
         // phpcs:ignore WordPress.WP.AlternativeFunctions.rand_rand
         if ( 1 === rand( 1, 2500 ) ) {
-            add_action( 'shutdown', function () {
-                $this->clean_job( 1.25 );
-            }, 999, 0 );
+            add_action(
+                'shutdown',
+                function () {
+                    $this->clean_job( 1.25 );
+                },
+                999,
+                0
+            );
         }
 
         /* Admin bar flush button - works on both frontend and backend. */
         $option = get_option( $this->_token . '_settings', array() );
-        if ( array_key_exists ('adminbarflush', $option ) && 'on' === $option['adminbarflush'] ) {
+        if ( array_key_exists( 'adminbarflush', $option ) && 'on' === $option['adminbarflush'] ) {
             add_action( 'init', array( $this, 'handle_admin_bar_flush' ) );
-            add_action ( 'init', function() {
-                if ( ! ( is_multisite() && ! is_main_site() ) &&  current_user_can( 'manage_options') ) {
-                    add_action( 'admin_bar_menu', array( $this, 'admin_bar_flush_button' ), 100 );
-                    add_action( 'admin_notices', array( $this, 'maybe_show_flush_notice' ) );
+            add_action(
+                'init',
+                function () {
+                    if ( ! ( is_multisite() && ! is_main_site() ) && current_user_can( 'manage_options' ) ) {
+                        add_action( 'admin_bar_menu', array( $this, 'admin_bar_flush_button' ), 100 );
+                        add_action( 'admin_notices', array( $this, 'maybe_show_flush_notice' ) );
+                    }
                 }
-            });
+            );
         }
     }
 
@@ -211,7 +236,7 @@ class SQLite_Object_Cache {
             switch_to_blog( get_main_site_id() );
         }
         $option         = get_option( $this->_token . '_settings', array() );
-        $target_size    = empty ( $option['target_size'] ) ? 16 : $option['target_size'];
+        $target_size    = empty( $option['target_size'] ) ? 16 : $option['target_size'];
         $target_size    *= ( 1024 * 1024 );
         $threshold_size = (int) ( $target_size * $grace_factor );
 
@@ -220,7 +245,7 @@ class SQLite_Object_Cache {
             return;
         }
         /* Clean up old statistics. Do this even when the cache is not over size. */
-        $retention = empty ( $option['retainmeasurements'] ) ? 24 : $option['retainmeasurements'];
+        $retention = empty( $option['retainmeasurements'] ) ? 24 : $option['retainmeasurements'];
         $wp_object_cache->sqlite_reset_statistics( $retention * HOUR_IN_SECONDS );
 
         $current_size = $wp_object_cache->sqlite_get_size();
@@ -244,7 +269,7 @@ class SQLite_Object_Cache {
         $wp_object_cache->sqlite_delete_old( $target_size, $current_size );
 
         if ( null !== $current_blogid ) {
-            switch_to_blog ( $current_blogid );
+            switch_to_blog( $current_blogid );
         }
     }
 
@@ -257,11 +282,14 @@ class SQLite_Object_Cache {
 
         $this->sync_apcu_global_to_option( true );
         if ( true === $this->has_sqlite() ) {
-            add_action( 'shutdown', function () {
-                $this->update_dropin();
-                $this->delete_all_transients_from_db();
-                $this->maybe_add_hash_config_settings();
-            } );
+            add_action(
+                'shutdown',
+                function () {
+                    $this->update_dropin();
+                    $this->delete_all_transients_from_db();
+                    $this->maybe_add_hash_config_settings();
+                }
+            );
         }
     }
 
@@ -279,8 +307,10 @@ class SQLite_Object_Cache {
         if ( version_compare( $sqlite_version, $this->minimum_sqlite_version ) < 0 ) {
             return sprintf(
             /* translators: 1 actual SQLite version. 2 required SQLite version) */
-                    __( 'You cannot use the SQLite Object Cache plugin. Your server only offers SQLite3 version %1$s, but at least %2$s is required.', 'sqlite-object-cache' ),
-                    $sqlite_version, $this->minimum_sqlite_version );
+                __( 'You cannot use the SQLite Object Cache plugin. Your server only offers SQLite3 version %1$s, but at least %2$s is required.', 'sqlite-object-cache' ),
+                $sqlite_version,
+                $this->minimum_sqlite_version
+            );
         }
 
         return true;
@@ -307,7 +337,6 @@ class SQLite_Object_Cache {
      *
      * @return true|WP_Error
      * @author Till Krüss
-     *
      */
     public function test_filesystem_writing() {
         global $wp_filesystem;
@@ -355,11 +384,10 @@ class SQLite_Object_Cache {
      * Initializes the WP filesystem API to be ready for use
      *
      * @param string $url The URL to post the form to.
-     * @param bool $silent Whether to ask the user for credentials if necessary or not.
+     * @param bool   $silent Whether to ask the user for credentials if necessary or not.
      *
      * @return bool
      * @author Till Krüss
-     *
      */
     public function initialize_filesystem( $url, $silent = false ) {
         require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -409,9 +437,9 @@ class SQLite_Object_Cache {
 
     /**
      * Checks if the `object-cache.php` drop-in is outdated
+     *
      * @return bool
      * @author Till Krüss
-     *
      */
     public function object_cache_dropin_needs_updating() {
         global $wp_object_cache;
@@ -473,10 +501,10 @@ class SQLite_Object_Cache {
          * @since 2.0.16
          */
         return apply_filters(
-                'sqlite_object_cache_validate_dropin',
-                $dropin['PluginURI'] === $plugin['PluginURI'],
-                $dropin['PluginURI'],
-                $plugin['PluginURI']
+            'sqlite_object_cache_validate_dropin',
+            $dropin['PluginURI'] === $plugin['PluginURI'],
+            $dropin['PluginURI'],
+            $plugin['PluginURI']
         );
     }
 
@@ -490,16 +518,21 @@ class SQLite_Object_Cache {
      */
     public function on_deactivation( $plugin ) {
 
-        add_action( 'shutdown', function () {
+        add_action(
+            'shutdown',
+            function () {
 
-            wp_cache_flush();
+                wp_cache_flush();
 
-            wp_unschedule_hook( self::CLEAN_EVENT_HOOK );
-            $this->remove_hash_config_settings();
-            $this->delete_sqlite_files();
-            $this->delete_dropin();
-            $this->delete_all_transients_from_db();
-        }, 999,0 );
+                wp_unschedule_hook( self::CLEAN_EVENT_HOOK );
+                $this->remove_hash_config_settings();
+                $this->delete_sqlite_files();
+                $this->delete_dropin();
+                $this->delete_all_transients_from_db();
+            },
+            999,
+            0
+        );
     }
 
     private function delete_sqlite_files() {
@@ -545,7 +578,14 @@ class SQLite_Object_Cache {
             // Single site stores site transients in the options table.
             $this->clear_blog_transients( '_site_transient_' );
         } else {
-            foreach ( get_sites( array( 'number' => 0, 'fields' => 'ids', 'no_found_rows' => true, 'orderby' => false ) ) as $site_id ) {
+            foreach ( get_sites(
+                array(
+                    'number' => 0,
+                    'fields' => 'ids',
+                    'no_found_rows' => true,
+                    'orderby' => false,
+                )
+            ) as $site_id ) {
                 try {
                     switch_to_blog( $site_id );
                     $this->clear_blog_transients();
@@ -558,10 +598,10 @@ class SQLite_Object_Cache {
             // Multisite stores site transients in the sitemeta table.
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
             $wpdb->query(
-                    $wpdb->prepare(
+                $wpdb->prepare(
                     "DELETE FROM {$wpdb->sitemeta} WHERE a.meta_key LIKE %s",
-                            $wpdb->esc_like( '_site_transient_' ) . '%'
-                    )
+                    $wpdb->esc_like( '_site_transient_' ) . '%'
+                )
             );
 
         }
@@ -574,14 +614,14 @@ class SQLite_Object_Cache {
      *
      * @return void
      */
-    private function clear_blog_transients( $tag = '_transient_') {
+    private function clear_blog_transients( $tag = '_transient_' ) {
         global $wpdb;
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
         $wpdb->query(
-                $wpdb->prepare(
-                        "DELETE FROM {$wpdb->options}	WHERE option_name LIKE %s",
-                        $wpdb->esc_like( $tag ) . '%'
-                )
+            $wpdb->prepare(
+                "DELETE FROM {$wpdb->options}	WHERE option_name LIKE %s",
+                $wpdb->esc_like( $tag ) . '%'
+            )
         );
     }
 
@@ -590,7 +630,7 @@ class SQLite_Object_Cache {
      */
     public function apcu_is_activated() {
         return defined( 'WP_SQLITE_OBJECT_CACHE_APCU' ) && WP_SQLITE_OBJECT_CACHE_APCU
-               && $this->apcu_extension_is_enabled();
+                && $this->apcu_extension_is_enabled();
     }
 
     /**
@@ -614,7 +654,7 @@ class SQLite_Object_Cache {
         $updated_flag = array_key_exists( 'use_apcu_updated', $option );
         $use_apcu     = array_key_exists( 'use_apcu', $option ) && 'on' === $option['use_apcu'] ? 'on' : 'off';
         if ( $updated_flag ) {
-            unset ( $option['use_apcu_updated'] );
+            unset( $option['use_apcu_updated'] );
             $option_dirty = true;
         }
         $target_use_apcu = $this->apcu_is_activated() ? 'on' : 'off';
@@ -749,7 +789,6 @@ class SQLite_Object_Cache {
     private function remove_hash_config_settings() {
         SQLite_Object_Cache_File::update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_SALT', null );
         SQLite_Object_Cache_File::update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_APCUSALT', null );
-
     }
 
     /**
@@ -771,21 +810,21 @@ class SQLite_Object_Cache {
     private function maybe_add_hash_config_settings() {
         global $table_prefix;
         global $wp_object_cache;
-        if ( ! method_exists($wp_object_cache, 'get_filesafe_hash') || ! method_exists($wp_object_cache, 'get_filesafe_string')) {
+        if ( ! method_exists( $wp_object_cache, 'get_filesafe_hash' ) || ! method_exists( $wp_object_cache, 'get_filesafe_string' ) ) {
             return;
         }
         $salt = defined( 'WP_SQLITE_OBJECT_CACHE_SALT' )
                 ? WP_SQLITE_OBJECT_CACHE_SALT
                 : ( defined( 'WP_CACHE_KEY_SALT' )
-                        ? $wp_object_cache->get_filesafe_string ( WP_CACHE_KEY_SALT )
-                        : $wp_object_cache->get_filesafe_hash(  $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT, 12 )
+                        ? $wp_object_cache->get_filesafe_string( WP_CACHE_KEY_SALT )
+                        : $wp_object_cache->get_filesafe_hash( $table_prefix . DB_HOST . DB_USER . DB_NAME . AUTH_KEY . AUTH_SALT, 12 )
                 );
         if ( ! defined( 'WP_SQLITE_OBJECT_CACHE_SALT' ) || WP_SQLITE_OBJECT_CACHE_SALT !== $salt ) {
             SQLite_Object_Cache_File::update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_SALT', $salt );
         }
         $apcusalt = defined( 'WP_SQLITE_OBJECT_CACHE_APCUSALT' )
-                ? $wp_object_cache->get_filesafe_string ( WP_SQLITE_OBJECT_CACHE_APCUSALT )
-                : $wp_object_cache->get_filesafe_hash(  $salt . $table_prefix . DB_HOST . DB_USER . DB_NAME , strlen( $salt ) );
+                ? $wp_object_cache->get_filesafe_string( WP_SQLITE_OBJECT_CACHE_APCUSALT )
+                : $wp_object_cache->get_filesafe_hash( $salt . $table_prefix . DB_HOST . DB_USER . DB_NAME, strlen( $salt ) );
         if ( ! defined( 'WP_SQLITE_OBJECT_CACHE_APCUSALT' ) || WP_SQLITE_OBJECT_CACHE_APCUSALT !== $apcusalt ) {
             SQLite_Object_Cache_File::update_wp_config_constant( 'WP_SQLITE_OBJECT_CACHE_APCUSALT', $apcusalt );
         }
