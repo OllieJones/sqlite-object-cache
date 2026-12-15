@@ -812,4 +812,54 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Pin: a busy connection-open must fail
+	 * cleanly, never half-initialized. The holder locks a fresh
+	 * empty database file with BEGIN IMMEDIATE, so journal-mode
+	 * and table creation block past the 50 millisecond writer
+	 * timeout. Construction must propagate a RuntimeException
+	 * naming the open failure (the worker reports it as a
+	 * construct_error line and exits 3), must not unlink the
+	 * locked file, and must never produce an object whose first
+	 * use dies with an Error on a null prepared statement.
+	 */
+	public function testBusyOpenFailsCleanlyInsteadOfHalfInit(): void {
+		$encodings = $this->encodings();
+		foreach ( $encodings as $encoding ) {
+			$dir     = $this->tempDir( 'sqlite-dropin-open' );
+			$db_file = $dir . '/cache.sqlite';
+			// The drop-in inserts a filename token derived from the
+			// worker constants before the .sqlite suffix, and serialize
+			// mode adds -a; the holder must lock the file the worker
+			// will actually open.
+			$holder_path = $this->workerCachePath( $db_file, $encoding );
+			$holder      = $this->spawnHolder( $holder_path );
+			try {
+				$result = $this->runWorker(
+					'construct_probe',
+					$db_file,
+					$encoding,
+					array( 'timeout_ms' => 50 )
+				);
+			} finally {
+				$holder_result = $this->releaseHolder( $holder );
+			}
+			$this->assertSame( 0, $holder_result['exit'], $encoding . ' holder exits cleanly on release' );
+			$this->assertFileExists( $holder_path, $encoding . ' the locked cache file was not unlinked by the failed open' );
+			$this->assertNull(
+				$this->findEvent( $result['lines'], 'constructed' ),
+				$encoding . ' construction does not succeed against a busy-locked fresh file; stderr: ' . $result['stderr']
+			);
+			$error = $this->findEvent( $result['lines'], 'construct_error' );
+			$this->assertNotNull( $error, $encoding . ' construction propagates a clean failure (worker exit ' . $result['exit'] . ')' );
+			$this->assertSame( 'RuntimeException', $error['class'], $encoding . ' open failure propagates as RuntimeException, not a later Error' );
+			$this->assertStringContainsString(
+				'SQLite Object Cache connection failed',
+				(string) $error['message'],
+				$encoding . ' the propagated failure names the open failure'
+			);
+			$this->assertSame( 3, $result['exit'], $encoding . ' worker exits through its construct-error path' );
+		}
+	}
+
 }
