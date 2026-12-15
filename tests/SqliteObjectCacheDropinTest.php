@@ -1109,4 +1109,45 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Pin: the dedicated busy-timeout
+	 * constant is wired at connection open. PRAGMA busy_timeout
+	 * reads 1234 with only WP_SQLITE_OBJECT_CACHE_BUSY_TIMEOUT
+	 * defined, 777 with only the general
+	 * WP_SQLITE_OBJECT_CACHE_TIMEOUT defined (existing
+	 * configurations keep their waiting behaviour through the
+	 * fallback), and 5000 with neither defined.
+	 */
+	public function testBusyTimeoutConstantIsWiredAtOpen(): void {
+		$dir  = $this->tempDir( 'sqlite-dropin-busytimeout' );
+		$legs = array(
+			array(
+				'label'    => 'dedicated constant only',
+				'params'   => array( 'busy_timeout_ms' => 1234 ),
+				'expected' => 1234,
+			),
+			array(
+				'label'    => 'general timeout only (fallback)',
+				'params'   => array( 'timeout_ms' => 777 ),
+				'expected' => 777,
+			),
+			array(
+				'label'    => 'neither constant (default)',
+				'params'   => array(),
+				'expected' => 5000,
+			),
+		);
+		foreach ( $legs as $leg_index => $leg ) {
+			$db_file = $dir . '/cache' . $leg_index . '.sqlite';
+			$result  = $this->runWorker( 'busy_timeout_probe', $db_file, 'igbinary', $leg['params'] );
+			$probe   = $this->findEvent( $result['lines'], 'busy_timeout' );
+			$this->assertNotNull( $probe, $leg['label'] . ' probe prints its pragma line; stderr: ' . $result['stderr'] );
+			$this->assertSame(
+				$leg['expected'],
+				(int) $probe['value'],
+				$leg['label'] . ': PRAGMA busy_timeout is wired from the dedicated constant with general-timeout fallback (raw type ' . (string) $probe['type'] . ', raw value ' . (string) $probe['value'] . ')'
+			);
+		}
+	}
+
 }
