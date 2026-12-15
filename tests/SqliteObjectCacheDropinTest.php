@@ -1579,4 +1579,90 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Pin: CLI/maintenance paths never
+	 * throw busy uncaught. Under a held lock past the 50
+	 * millisecond timeout: set_flag and clear_flag return false
+	 * without throwing, vacuum returns false without throwing,
+	 * and close (forced to checkpoint by checkpoint_freq=1)
+	 * returns true without throwing - the worker stays alive
+	 * through its done line and the cache file survives.
+	 * Reachability is proven by these pins themselves: each
+	 * named path is driven under the lock in one worker.
+	 */
+	public function testMaintenancePathsDoNotThrowOnBusyLock(): void {
+		$encodings = $this->encodings();
+		foreach ( $encodings as $encoding ) {
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'counter',
+						'value' => 5,
+						'group' => 'default',
+					),
+				)
+			);
+			$holder = $this->spawnHolder( $cache['sqlite_path'] );
+			try {
+				$result = $this->runOps(
+					$encoding,
+					$cache['db_file'],
+					array(
+						array(
+							'op'   => 'set_flag',
+							'name' => 'insert',
+						),
+						array(
+							'op'   => 'clear_flag',
+							'name' => 'insert',
+						),
+						array(
+							'op' => 'vacuum',
+						),
+						array(
+							'op'    => 'set_prop',
+							'name'  => 'checkpoint_freq',
+							'value' => 1,
+						),
+						array(
+							'op' => 'close',
+						),
+					),
+					array( 'timeout_ms' => 50 )
+				);
+			} finally {
+				$holder_result = $this->releaseHolder( $holder );
+			}
+			$this->assertSame( 0, $holder_result['exit'], $encoding . ' holder exits cleanly on release' );
+			$this->assertSame( 0, $result['exit'], $encoding . ' maintenance worker exits cleanly; stderr: ' . $result['stderr'] );
+			$this->assertNotNull(
+				$this->findEvent( $result['lines'], 'done' ),
+				$encoding . ' worker stays alive through every locked maintenance call (done line printed)'
+			);
+			$this->assertFileExists( $cache['sqlite_path'], $encoding . ' cache file still exists after the refused maintenance calls' );
+
+			$expectations = array(
+				0 => array( 'set_flag', false ),
+				1 => array( 'clear_flag', false ),
+				2 => array( 'vacuum', false ),
+				4 => array( 'close', true ),
+			);
+			foreach ( $expectations as $index => $expectation ) {
+				list( $name, $expected ) = $expectation;
+				$line                    = $this->opLine( $result['lines'], $index );
+				$this->assertNotNull( $line, $encoding . ' ' . $name . ' prints its line' );
+				$this->assertTrue(
+					$line['ok'],
+					$encoding . ' ' . $name . ' does not throw under the held lock (error: ' . (string) ( $line['class'] ?? '' ) . ' ' . (string) ( $line['message'] ?? '' ) . ')'
+				);
+				$this->assertSame(
+					$expected,
+					$line['value'],
+					$encoding . ' ' . $name . ' returns ' . ( $expected ? 'true' : 'false' ) . ' under the held lock (raw type ' . (string) $line['type'] . ')'
+				);
+			}
+		}
+	}
+
 }
