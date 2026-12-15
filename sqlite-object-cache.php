@@ -20,21 +20,21 @@
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
-  exit;
+    exit;
 }
 
 require_once 'includes/class-sqlite-object-cache.php';
 /* wp-cli interface activation */
 if ( defined( 'WP_CLI' ) && WP_CLI ) {
-  require_once( plugin_dir_path( __FILE__ ) . 'includes/cli.php' );
+    require_once plugin_dir_path( __FILE__ ) . 'includes/cli.php';
 }
 
-if ( is_admin()  || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
-  require_once 'includes/class-sqlite-object-cache-settings.php';
-  require_once 'includes/lib/class-sqlite-object-cache-statistics.php';
-  require_once 'includes/lib/class-sqlite-backup-exclusion.php';
-  require_once 'includes/lib/class-file.php';
-  require_once 'includes/lib/class-sqlite-object-cache-opcache.php';
+if ( is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+    require_once 'includes/class-sqlite-object-cache-settings.php';
+    require_once 'includes/lib/class-sqlite-object-cache-statistics.php';
+    require_once 'includes/lib/class-sqlite-backup-exclusion.php';
+    require_once 'includes/lib/class-file.php';
+    require_once 'includes/lib/class-sqlite-object-cache-opcache.php';
 }
 /**
  * Returns the main instance of SQLite_Object_Cache to prevent the need to use globals.
@@ -43,13 +43,13 @@ if ( is_admin()  || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
  * @since  1.0.0
  */
 function sqlite_object_cache() {
-  $instance = new SQLite_Object_Cache( __FILE__, '1.7.0' );
+    $instance = new SQLite_Object_Cache( __FILE__, '1.7.0' );
 
-  if ( is_admin() ) {
-    $instance->settings = new SQLite_Object_Cache_Settings( $instance, plugin_basename( __FILE__ ));
-  }
+    if ( is_admin() ) {
+        $instance->settings = new SQLite_Object_Cache_Settings( $instance, plugin_basename( __FILE__ ) );
+    }
 
-  return $instance;
+    return $instance;
 }
 
 sqlite_object_cache();
