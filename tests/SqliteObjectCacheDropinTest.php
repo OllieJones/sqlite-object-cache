@@ -1150,4 +1150,164 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Pin: flush and flush_group are honest
+	 * about busy failure. Under a held lock past the 50
+	 * millisecond timeout both return false (never a success
+	 * claim for a flush that did not happen), the cache file is
+	 * not unlinked, the worker stays alive, and the seeded
+	 * counter still reads back after the lock releases.
+	 */
+	public function testFlushReturnsFalseOnBusyLock(): void {
+		$encodings = $this->encodings();
+		foreach ( $encodings as $encoding ) {
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'counter',
+						'value' => 5,
+						'group' => 'default',
+					),
+				)
+			);
+			$holder = $this->spawnHolder( $cache['sqlite_path'] );
+			try {
+				$result = $this->runOps(
+					$encoding,
+					$cache['db_file'],
+					array(
+						array(
+							'op' => 'flush',
+						),
+						array(
+							'op'    => 'flush_group',
+							'group' => 'default',
+						),
+						array(
+							'op'    => 'get',
+							'key'   => 'counter',
+							'force' => false,
+						),
+					),
+					array( 'timeout_ms' => 50 )
+				);
+			} finally {
+				$holder_result = $this->releaseHolder( $holder );
+			}
+			$this->assertSame( 0, $holder_result['exit'], $encoding . ' holder exits cleanly on release' );
+			$this->assertSame( 0, $result['exit'], $encoding . ' flush worker exits cleanly; stderr: ' . $result['stderr'] );
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' flush worker stays alive through the locked flushes' );
+			$this->assertFileExists( $cache['sqlite_path'], $encoding . ' cache file still exists after the refused flushes (busy is not corruption)' );
+
+			$flush = $this->opLine( $result['lines'], 0 );
+			$this->assertNotNull( $flush, $encoding . ' flush prints its line' );
+			$this->assertFalse( $flush['value'], $encoding . ' flush returns false under the held lock (raw type ' . (string) $flush['type'] . ')' );
+			$flush_group = $this->opLine( $result['lines'], 1 );
+			$this->assertNotNull( $flush_group, $encoding . ' flush_group prints its line' );
+			$this->assertFalse( $flush_group['value'], $encoding . ' flush_group returns false under the held lock (raw type ' . (string) $flush_group['type'] . ')' );
+			$after = $this->opLine( $result['lines'], 2 );
+			$this->assertNotNull( $after, $encoding . ' get after the refused flushes prints its line' );
+			$this->assertSame(
+				5,
+				(int) $after['value'],
+				$encoding . ' local state still matches persistent state after the refused flushes: non-force get returns the seeded counter (raw type ' . (string) $after['type'] . ', raw value ' . (string) $after['value'] . ')'
+			);
+
+			$read = $this->runWorker(
+				'get_value',
+				$cache['db_file'],
+				$encoding,
+				array(
+					'key'   => 'counter',
+					'force' => true,
+				)
+			);
+			$get  = $this->findEvent( $read['lines'], 'get' );
+			$this->assertNotNull( $get, $encoding . ' fresh read-back after release prints its line' );
+			$this->assertSame( 5, (int) $get['value'], $encoding . ' the refused flushes left the seeded counter untouched (raw type ' . (string) $get['type'] . ')' );
+		}
+	}
+
+	/**
+	 * Characterization, owner decision recorded
+	 * for this contract: flush clears data counters and does not
+	 * reset stats counters, and that is the intended contract.
+	 * A counter stored through the cache is ordinary cache data,
+	 * so the WordPress flush contract (clear every group)
+	 * clears it like any other key - incr after flush misses,
+	 * exactly as after any flush. The hits/misses properties are
+	 * per-request diagnostics, not cache data, so flush leaves
+	 * them accumulating. Recorded here so either behaviour
+	 * changing later must revisit this decision explicitly.
+	 */
+	public function testFlushCounterCharacterization(): void {
+		$encodings = $this->encodings();
+		foreach ( $encodings as $encoding ) {
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'counter',
+						'value' => 5,
+						'group' => 'default',
+					),
+				)
+			);
+			$result = $this->runOps(
+				$encoding,
+				$cache['db_file'],
+				array(
+					array(
+						'op'    => 'get',
+						'key'   => 'counter',
+						'force' => false,
+					),
+					array(
+						'op'   => 'get_prop',
+						'name' => 'cache_hits',
+					),
+					array(
+						'op' => 'flush',
+					),
+					array(
+						'op'   => 'get_prop',
+						'name' => 'cache_hits',
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'counter',
+						'force' => true,
+					),
+					array(
+						'op'  => 'incr',
+						'key' => 'counter',
+					),
+				)
+			);
+			$this->assertSame( 0, $result['exit'], $encoding . ' flush-counter worker exits cleanly; stderr: ' . $result['stderr'] );
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' flush-counter worker prints its done line' );
+
+			$hits_before = $this->opLine( $result['lines'], 1 );
+			$this->assertNotNull( $hits_before, $encoding . ' pre-flush hits probe prints its line' );
+			$flush = $this->opLine( $result['lines'], 2 );
+			$this->assertNotNull( $flush, $encoding . ' flush prints its line' );
+			$this->assertTrue( $flush['value'], $encoding . ' unlocked flush succeeds' );
+			$hits_after = $this->opLine( $result['lines'], 3 );
+			$this->assertNotNull( $hits_after, $encoding . ' post-flush hits probe prints its line' );
+			$this->assertSame(
+				$hits_before['value'],
+				$hits_after['value'],
+				$encoding . ' stats counter cache_hits is not reset by flush (raw before ' . (string) $hits_before['type'] . '/' . (string) $hits_before['value'] . ', raw after ' . (string) $hits_after['type'] . '/' . (string) $hits_after['value'] . ')'
+			);
+
+			$get = $this->opLine( $result['lines'], 4 );
+			$this->assertNotNull( $get, $encoding . ' post-flush get prints its line' );
+			$this->assertFalse( $get['value'], $encoding . ' data counter is cleared by flush like every other key' );
+			$incr = $this->opLine( $result['lines'], 5 );
+			$this->assertNotNull( $incr, $encoding . ' post-flush incr prints its line' );
+			$this->assertFalse( $incr['value'], $encoding . ' incr after flush misses (the counter was flushed, not resurrected)' );
+		}
+	}
+
 }
