@@ -1746,4 +1746,198 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		$this->assertSame( 'apivalue', $after_delete['value'], 'refused delete leaves the APCu copy matching the surviving row (raw value ' . (string) $after_delete['value'] . ')' );
 	}
 
+	/**
+	 * A batch rollback resyncs local state and
+	 * stops the batch. A RAISE(ROLLBACK) trigger on the sentinel
+	 * key dooms the batch transaction. Afterwards: pre-sentinel
+	 * set/add keys report false and a non-force get misses them
+	 * (no unwritten local copy served); pre-sentinel delete keys
+	 * report false and a non-force get sees their restored rows;
+	 * post-sentinel keys report false and are absent on fresh
+	 * read (never written in autocommit after the rollback).
+	 * Every assertion is unconditional per key.
+	 */
+	public function testBatchRollbackResyncsLocalStateAndStopsBatch(): void {
+		$insert_trigger = "CREATE TRIGGER batch_sentinel BEFORE INSERT ON object_cache WHEN NEW.name = 'default|sentinel' BEGIN SELECT RAISE(ROLLBACK, 'batch sentinel'); END";
+		$delete_trigger = "CREATE TRIGGER batch_sentinel BEFORE DELETE ON object_cache WHEN OLD.name = 'default|dsentinel' BEGIN SELECT RAISE(ROLLBACK, 'batch sentinel'); END";
+		$drop_trigger   = 'DROP TRIGGER IF EXISTS batch_sentinel';
+
+		foreach ( $this->encodings() as $encoding ) {
+			foreach ( array( 'set_multiple', 'add_multiple' ) as $method ) {
+				$cache  = $this->initCache( $encoding, array() );
+				$result = $this->runOps(
+					$encoding,
+					$cache['db_file'],
+					array(
+						array(
+							'op'  => 'sql_exec',
+							'sql' => $insert_trigger,
+						),
+						array(
+							'op'   => $method,
+							'data' => array(
+								'k1'       => 'v1',
+								'k2'       => 'v2',
+								'sentinel' => 'boom',
+								'k4'       => 'v4',
+							),
+						),
+						array(
+							'op'  => 'sql_exec',
+							'sql' => $drop_trigger,
+						),
+						array(
+							'op'    => 'get',
+							'key'   => 'k1',
+							'force' => false,
+						),
+						array(
+							'op'    => 'get',
+							'key'   => 'k2',
+							'force' => false,
+						),
+						array(
+							'op'    => 'get',
+							'key'   => 'k4',
+							'force' => false,
+						),
+						array(
+							'op'    => 'get',
+							'key'   => 'k1',
+							'force' => true,
+						),
+						array(
+							'op'    => 'get',
+							'key'   => 'k4',
+							'force' => true,
+						),
+					)
+				);
+				$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' ' . $method . ' worker stays alive through the rollback' );
+				$batch = $this->opLine( $result['lines'], 1 );
+				$this->assertNotNull( $batch, $encoding . ' ' . $method . ' prints its batch line' );
+				$this->assertTrue( $batch['ok'], $encoding . ' ' . $method . ' does not throw on the rollback trigger (error: ' . (string) ( $batch['message'] ?? '' ) . ')' );
+				foreach ( array( 'k1', 'k2', 'sentinel', 'k4' ) as $key ) {
+					$this->assertFalse(
+						$batch['value'][ $key ] ?? null,
+						$encoding . ' ' . $method . ' reports ' . $key . ' false after the rollback (raw batch: ' . (string) json_encode( $batch['value'] ) . ')'
+					);
+				}
+				foreach ( array(
+					3 => 'k1',
+					4 => 'k2',
+					5 => 'k4',
+				) as $op_index => $key ) {
+					$get_line = $this->opLine( $result['lines'], $op_index );
+					$this->assertNotNull( $get_line, $encoding . ' ' . $method . ' non-force get for ' . $key . ' prints its line' );
+					$this->assertFalse(
+						$get_line['value'],
+						$encoding . ' ' . $method . ' non-force get for rolled-back ' . $key . ' misses (raw type ' . (string) $get_line['type'] . ', raw value ' . (string) $get_line['value'] . ')'
+					);
+				}
+				foreach ( array(
+					6 => 'k1',
+					7 => 'k4',
+				) as $op_index => $key ) {
+					$get_line = $this->opLine( $result['lines'], $op_index );
+					$this->assertNotNull( $get_line, $encoding . ' ' . $method . ' fresh get for ' . $key . ' prints its line' );
+					$this->assertFalse(
+						$get_line['value'],
+						$encoding . ' ' . $method . ' fresh read proves rolled-back ' . $key . ' never persisted (raw value ' . (string) $get_line['value'] . ')'
+					);
+				}
+			}
+
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'dk1',
+						'value' => 'dv1',
+						'group' => 'default',
+					),
+					array(
+						'key'   => 'dk2',
+						'value' => 'dv2',
+						'group' => 'default',
+					),
+					array(
+						'key'   => 'dsentinel',
+						'value' => 'dboom',
+						'group' => 'default',
+					),
+					array(
+						'key'   => 'dk4',
+						'value' => 'dv4',
+						'group' => 'default',
+					),
+				)
+			);
+			$result = $this->runOps(
+				$encoding,
+				$cache['db_file'],
+				array(
+					array(
+						'op'  => 'sql_exec',
+						'sql' => $delete_trigger,
+					),
+					array(
+						'op'   => 'delete_multiple',
+						'keys' => array( 'dk1', 'dk2', 'dsentinel', 'dk4' ),
+					),
+					array(
+						'op'  => 'sql_exec',
+						'sql' => $drop_trigger,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'dk1',
+						'force' => false,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'dk2',
+						'force' => false,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'dk4',
+						'force' => false,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'dk4',
+						'force' => true,
+					),
+				)
+			);
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' delete_multiple worker stays alive through the rollback' );
+			$batch = $this->opLine( $result['lines'], 1 );
+			$this->assertNotNull( $batch, $encoding . ' delete_multiple prints its batch line' );
+			$this->assertTrue( $batch['ok'], $encoding . ' delete_multiple does not throw on the rollback trigger (error: ' . (string) ( $batch['message'] ?? '' ) . ')' );
+			foreach ( array( 'dk1', 'dk2', 'dsentinel', 'dk4' ) as $key ) {
+				$this->assertFalse(
+					$batch['value'][ $key ] ?? null,
+					$encoding . ' delete_multiple reports ' . $key . ' false after the rollback (raw batch: ' . (string) json_encode( $batch['value'] ) . ')'
+				);
+			}
+			foreach ( array(
+				3 => 'dk1',
+				4 => 'dk2',
+				5 => 'dk4',
+			) as $op_index => $key ) {
+				$get_line = $this->opLine( $result['lines'], $op_index );
+				$this->assertNotNull( $get_line, $encoding . ' delete_multiple non-force get for ' . $key . ' prints its line' );
+				$this->assertSame(
+					'dv' . substr( $key, 2 ),
+					$get_line['value'],
+					$encoding . ' delete_multiple non-force get sees the restored row for ' . $key . ' (raw type ' . (string) $get_line['type'] . ', raw value ' . (string) $get_line['value'] . ')'
+				);
+			}
+			$fresh_dk4 = $this->opLine( $result['lines'], 6 );
+			$this->assertNotNull( $fresh_dk4, $encoding . ' delete_multiple fresh get for dk4 prints its line' );
+			$this->assertSame( 'dv4', $fresh_dk4['value'], $encoding . ' fresh read proves post-sentinel dk4 was never deleted' );
+		}
+	}
+
 }
