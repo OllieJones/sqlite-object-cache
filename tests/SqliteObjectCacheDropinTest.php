@@ -1665,4 +1665,85 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Pin: refused
+	 * flush_group and delete keep their APCu copies. With APCu
+	 * active in the worker, a refused flush_group and a refused
+	 * delete under a held lock leave the APCu entry untouched,
+	 * matching the surviving persistent row; mutating APCu
+	 * happens only after the persistent operation succeeds.
+	 */
+	public function testApcuCopySurvivesRefusedFlushGroupAndDelete(): void {
+		if ( ! function_exists( 'apcu_enabled' ) || ! apcu_enabled() ) {
+			$this->markTestSkipped( 'needs APCu enabled in the PHPUnit process to spawn APCu workers' );
+		}
+		$cache  = $this->initCache( 'igbinary', array() );
+		$result = $this->runOpsWithHolder(
+			'igbinary',
+			$cache['db_file'],
+			$cache['sqlite_path'],
+			array(
+				array(
+					'op'    => 'set',
+					'key'   => 'acikey',
+					'value' => 'apivalue',
+				),
+				array(
+					'op'    => 'apcu_get',
+					'key'   => 'acikey',
+					'group' => 'default',
+				),
+				array(
+					'op'   => 'signal_file',
+					'path' => '{signal}',
+				),
+				array(
+					'op'   => 'wait_file',
+					'path' => '{go}',
+				),
+				array(
+					'op'    => 'flush_group',
+					'group' => 'default',
+				),
+				array(
+					'op'    => 'apcu_get',
+					'key'   => 'acikey',
+					'group' => 'default',
+				),
+				array(
+					'op'  => 'delete',
+					'key' => 'acikey',
+				),
+				array(
+					'op'    => 'apcu_get',
+					'key'   => 'acikey',
+					'group' => 'default',
+				),
+			),
+			array(
+				'apcu'          => true,
+				'timeout_ms'    => 50,
+				'retries'       => 6,
+				'retry_time_ms' => 10,
+			)
+		);
+		$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), 'APCu worker stays alive through the refused operations' );
+
+		$seeded = $this->opLine( $result['lines'], 1 );
+		$this->assertNotNull( $seeded, 'APCu seed probe prints its line' );
+		$this->assertSame( 'apivalue', $seeded['value'], 'set stored the APCu copy (raw value ' . (string) $seeded['value'] . ')' );
+		$flush_group = $this->opLine( $result['lines'], 4 );
+		$this->assertNotNull( $flush_group, 'flush_group prints its line' );
+		$this->assertFalse( $flush_group['value'], 'refused flush_group returns false' );
+		$after_flush = $this->opLine( $result['lines'], 5 );
+		$this->assertNotNull( $after_flush, 'post-flush APCu probe prints its line' );
+		$this->assertSame( 'apivalue', $after_flush['value'], 'refused flush_group leaves the APCu copy matching the surviving row (raw value ' . (string) $after_flush['value'] . ')' );
+		$delete = $this->opLine( $result['lines'], 6 );
+		$this->assertNotNull( $delete, 'delete prints its line' );
+		$this->assertFalse( $delete['value'], 'refused delete returns false' );
+		$after_delete = $this->opLine( $result['lines'], 7 );
+		$this->assertNotNull( $after_delete, 'post-delete APCu probe prints its line' );
+		$this->assertSame( 'apivalue', $after_delete['value'], 'refused delete leaves the APCu copy matching the surviving row (raw value ' . (string) $after_delete['value'] . ')' );
+	}
+
 }
