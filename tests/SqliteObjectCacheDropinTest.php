@@ -862,4 +862,163 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Pin: read paths classify busy as a
+	 * miss, never unlink-and-die. In DELETE journal mode (the
+	 * proven non-WAL shape) an exclusive holder blocks reads
+	 * past the 50 millisecond timeout: get and get_multiple
+	 * return false misses, the worker stays alive through its
+	 * done line, and the cache file survives. The worker
+	 * constructs and primes before the holder locks.
+	 */
+	public function testReadPathsReturnFalseOnBusyLock(): void {
+		$encodings = $this->encodings();
+		foreach ( $encodings as $encoding ) {
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'counter',
+						'value' => 5,
+						'group' => 'default',
+					),
+					array(
+						'key'   => 'other',
+						'value' => 'old',
+						'group' => 'default',
+					),
+				),
+				array( 'journal_mode' => 'DELETE' )
+			);
+			$ops    = array(
+				array(
+					'op'    => 'get',
+					'key'   => 'counter',
+					'force' => true,
+				),
+				array(
+					'op'   => 'signal_file',
+					'path' => '{signal}',
+				),
+				array(
+					'op'   => 'wait_file',
+					'path' => '{go}',
+				),
+				array(
+					'op'    => 'get',
+					'key'   => 'counter',
+					'force' => true,
+				),
+				array(
+					'op'    => 'get_multiple',
+					'keys'  => array( 'counter', 'other' ),
+					'force' => false,
+				),
+				array(
+					'op'    => 'get',
+					'key'   => 'other',
+					'force' => true,
+				),
+			);
+			$result = $this->runOpsWithHolder(
+				$encoding,
+				$cache['db_file'],
+				$cache['sqlite_path'],
+				$ops,
+				array(
+					'timeout_ms'   => 50,
+					'journal_mode' => 'DELETE',
+				)
+			);
+			$prime  = $this->opLine( $result['lines'], 0 );
+			$this->assertNotNull( $prime, $encoding . ' priming read prints its line' );
+			$this->assertSame( 5, (int) $prime['value'], $encoding . ' priming read sees the seeded counter before the lock' );
+			$this->assertSame( 0, $result['exit'], $encoding . ' reader worker exits cleanly (no drop-dead); stderr: ' . $result['stderr'] );
+			$this->assertNotNull(
+				$this->findEvent( $result['lines'], 'done' ),
+				$encoding . ' reader stays alive through every locked read (done line printed)'
+			);
+			$this->assertFileExists( $cache['sqlite_path'], $encoding . ' cache file still exists after the locked reads' );
+
+			$locked_get = $this->opLine( $result['lines'], 3 );
+			$this->assertNotNull( $locked_get, $encoding . ' locked get prints its line' );
+			$this->assertTrue( $locked_get['ok'], $encoding . ' locked get does not throw' );
+			$this->assertFalse( $locked_get['value'], $encoding . ' locked get returns a false miss (raw type ' . (string) $locked_get['type'] . ')' );
+
+			$locked_multi = $this->opLine( $result['lines'], 4 );
+			$this->assertNotNull( $locked_multi, $locked_multi['message'] ?? $encoding . ' locked get_multiple prints its line' );
+			$this->assertTrue( $locked_multi['ok'], $encoding . ' locked get_multiple does not throw' );
+			$this->assertSame(
+				array(
+					'counter' => false,
+					'other'   => false,
+				),
+				$locked_multi['value'],
+				$encoding . ' locked get_multiple reports false misses per key'
+			);
+		}
+	}
+
+	/**
+	 * Pin: the
+	 * expiration read under an exclusive lock. The worker
+	 * primes, waits for the holder, then calls the expiration
+	 * reader directly: busy must come back as false (no
+	 * expiration available), never a throw or a death.
+	 */
+	public function testExpirationReadReturnsFalseOnBusyLock(): void {
+		foreach ( $this->encodings() as $encoding ) {
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'    => 'ttlkey',
+						'value'  => 10,
+						'group'  => 'default',
+						'expire' => 3600,
+					),
+				),
+				array( 'journal_mode' => 'DELETE' )
+			);
+			$result = $this->runOpsWithHolder(
+				$encoding,
+				$cache['db_file'],
+				$cache['sqlite_path'],
+				array(
+					array(
+						'op'    => 'get',
+						'key'   => 'ttlkey',
+						'force' => true,
+					),
+					array(
+						'op'   => 'signal_file',
+						'path' => '{signal}',
+					),
+					array(
+						'op'   => 'wait_file',
+						'path' => '{go}',
+					),
+					array(
+						'op'    => 'call_expiry',
+						'key'   => 'ttlkey',
+						'group' => 'default',
+					),
+				),
+				array(
+					'timeout_ms'   => 50,
+					'journal_mode' => 'DELETE',
+				)
+			);
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' expiration reader stays alive under the exclusive lock' );
+			$expiry = $this->opLine( $result['lines'], 3 );
+			$this->assertNotNull( $expiry, $encoding . ' expiration read prints its line' );
+			$this->assertTrue( $expiry['ok'], $encoding . ' expiration read does not throw under the lock (error: ' . (string) ( $expiry['message'] ?? '' ) . ')' );
+			$this->assertFalse(
+				$expiry['value'],
+				$encoding . ' expiration read returns false under the exclusive lock (raw type ' . (string) $expiry['type'] . ')'
+			);
+			$this->assertFileExists( $cache['sqlite_path'], $encoding . ' cache file still exists after the locked expiration read' );
+		}
+	}
+
 }
