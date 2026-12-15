@@ -2271,4 +2271,223 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Batch rollback resyncs the APCu layer
+	 * too. With APCu active in the worker (asserted first; the
+	 * test skips loudly when the runtime has no APCu, where the
+	 * the rollback resync local-resync pin is the covering leg), a
+	 * RAISE(ROLLBACK) set_multiple/add_multiple batch must leave
+	 * no APCu phantoms for uncommitted keys: apcu_get, non-force
+	 * get and fresh force get all miss them, while a committed
+	 * control batch keeps its APCu copies. The delete_multiple
+	 * direction pins the safe shape: after a rolled-back delete
+	 * the APCu copy is gone (cleared on the in-transaction
+	 * delete) and the restored row reads back from the database.
+	 */
+	public function testBatchRollbackLeavesNoApcuPhantoms(): void {
+		$insert_trigger = "CREATE TRIGGER batch_sentinel BEFORE INSERT ON object_cache WHEN NEW.name = 'default|sentinel' BEGIN SELECT RAISE(ROLLBACK, 'batch sentinel'); END";
+		$delete_trigger = "CREATE TRIGGER batch_sentinel BEFORE DELETE ON object_cache WHEN OLD.name = 'default|dsentinel' BEGIN SELECT RAISE(ROLLBACK, 'batch sentinel'); END";
+		$drop_trigger   = 'DROP TRIGGER IF EXISTS batch_sentinel';
+		$apcu_params    = array( 'apcu' => true );
+
+		foreach ( array( 'set_multiple', 'add_multiple' ) as $method ) {
+			$cache  = $this->initCache( 'igbinary', array() );
+			$result = $this->runOps(
+				'igbinary',
+				$cache['db_file'],
+				array(
+					array(
+						'op'   => 'get_prop',
+						'name' => 'apcu_active',
+					),
+					array(
+						/* Committed control is a set_multiple in both loops:
+						 * add() deliberately never populates APCu (its
+						 * only-if-absent write deletes any copy), so an
+						 * add_multiple control could never store one. */
+						'op'   => 'set_multiple',
+						'data' => array(
+							'c1' => 'cv1',
+							'c2' => 'cv2',
+						),
+					),
+					array(
+						'op'    => 'apcu_get',
+						'key'   => 'c1',
+						'group' => 'default',
+					),
+					array(
+						'op'  => 'sql_exec',
+						'sql' => $insert_trigger,
+					),
+					array(
+						'op'   => $method,
+						'data' => array(
+							'k1'       => 'v1',
+							'k2'       => 'v2',
+							'sentinel' => 'boom',
+							'k4'       => 'v4',
+						),
+					),
+					array(
+						'op'  => 'sql_exec',
+						'sql' => $drop_trigger,
+					),
+					array(
+						'op'    => 'apcu_get',
+						'key'   => 'k1',
+						'group' => 'default',
+					),
+					array(
+						'op'    => 'apcu_get',
+						'key'   => 'k2',
+						'group' => 'default',
+					),
+					array(
+						'op'    => 'apcu_get',
+						'key'   => 'k4',
+						'group' => 'default',
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'k1',
+						'force' => false,
+					),
+					array(
+						'op'    => 'get',
+						'key'   => 'k1',
+						'force' => true,
+					),
+					array(
+						'op'    => 'apcu_get',
+						'key'   => 'c1',
+						'group' => 'default',
+					),
+				),
+				$apcu_params
+			);
+			$active = $this->opLine( $result['lines'], 0 );
+			if ( null === $active || true !== ( $active['value'] ?? null ) ) {
+				$this->markTestSkipped( 'APCu not active in the worker runtime; the the rollback resync local-resync pin covers rollback resync without APCu (apcu_active probe: ' . (string) json_encode( $active['value'] ?? null ) . ')' );
+			}
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $method . ' APCu worker stays alive through the rollback' );
+
+			$control = $this->opLine( $result['lines'], 2 );
+			$this->assertNotNull( $control, $method . ' committed-control APCu probe prints its line' );
+			$this->assertSame( 'cv1', $control['value'], $method . ' committed control batch stored its APCu copy in the worker' );
+
+			$batch = $this->opLine( $result['lines'], 4 );
+			$this->assertNotNull( $batch, $method . ' rolled-back batch prints its line' );
+			foreach ( array( 'k1', 'k2', 'sentinel', 'k4' ) as $key ) {
+				$this->assertFalse( $batch['value'][ $key ] ?? null, $method . ' reports rolled-back ' . $key . ' false (raw batch: ' . (string) json_encode( $batch['value'] ) . ')' );
+			}
+			foreach ( array(
+				6 => 'k1',
+				7 => 'k2',
+				8 => 'k4',
+			) as $op_index => $key ) {
+				$phantom = $this->opLine( $result['lines'], $op_index );
+				$this->assertNotNull( $phantom, $method . ' APCu probe for ' . $key . ' prints its line' );
+				$this->assertFalse(
+					$phantom['value'],
+					$method . ' leaves no APCu phantom for rolled-back ' . $key . ' (raw type ' . (string) $phantom['type'] . ', raw value ' . (string) $phantom['value'] . ')'
+				);
+			}
+			$local = $this->opLine( $result['lines'], 9 );
+			$this->assertNotNull( $local, $method . ' non-force get prints its line' );
+			$this->assertFalse( $local['value'], $method . ' non-force get misses rolled-back k1 through every layer' );
+			$fresh = $this->opLine( $result['lines'], 10 );
+			$this->assertNotNull( $fresh, $method . ' fresh get prints its line' );
+			$this->assertFalse( $fresh['value'], $method . ' fresh read proves k1 never persisted' );
+			$control_after = $this->opLine( $result['lines'], 11 );
+			$this->assertNotNull( $control_after, $method . ' committed-control re-probe prints its line' );
+			$this->assertSame( 'cv1', $control_after['value'], $method . ' committed control APCu copy survives the later rollback untouched' );
+		}
+
+		// delete_multiple direction: in-transaction APCu clears are the
+		// safe side (row restored, APCu reloads from the database).
+		$cache  = $this->initCache(
+			'igbinary',
+			array(
+				array(
+					'key'   => 'dk1',
+					'value' => 'dv1',
+					'group' => 'default',
+				),
+				array(
+					'key'   => 'dsentinel',
+					'value' => 'dboom',
+					'group' => 'default',
+				),
+				array(
+					'key'   => 'dk4',
+					'value' => 'dv4',
+					'group' => 'default',
+				),
+			)
+		);
+		$result = $this->runOps(
+			'igbinary',
+			$cache['db_file'],
+			array(
+				array(
+					'op'   => 'get_prop',
+					'name' => 'apcu_active',
+				),
+				array(
+					'op'    => 'get',
+					'key'   => 'dk1',
+					'force' => true,
+				),
+				array(
+					'op'  => 'sql_exec',
+					'sql' => $delete_trigger,
+				),
+				array(
+					'op'   => 'delete_multiple',
+					'keys' => array( 'dk1', 'dsentinel', 'dk4' ),
+				),
+				array(
+					'op'  => 'sql_exec',
+					'sql' => $drop_trigger,
+				),
+				array(
+					'op'    => 'apcu_get',
+					'key'   => 'dk1',
+					'group' => 'default',
+				),
+				array(
+					'op'    => 'get',
+					'key'   => 'dk1',
+					'force' => false,
+				),
+				array(
+					'op'    => 'get',
+					'key'   => 'dk4',
+					'force' => true,
+				),
+			),
+			$apcu_params
+		);
+		$active = $this->opLine( $result['lines'], 0 );
+		if ( null === $active || true !== ( $active['value'] ?? null ) ) {
+			$this->markTestSkipped( 'APCu not active in the worker runtime; the the rollback resync local-resync pin covers rollback resync without APCu (apcu_active probe: ' . (string) json_encode( $active['value'] ?? null ) . ')' );
+		}
+		$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), 'delete_multiple APCu worker stays alive through the rollback' );
+		$batch = $this->opLine( $result['lines'], 3 );
+		$this->assertNotNull( $batch, 'delete_multiple prints its batch line' );
+		foreach ( array( 'dk1', 'dsentinel', 'dk4' ) as $key ) {
+			$this->assertFalse( $batch['value'][ $key ] ?? null, 'delete_multiple reports rolled-back ' . $key . ' false (raw batch: ' . (string) json_encode( $batch['value'] ) . ')' );
+		}
+		$phantom = $this->opLine( $result['lines'], 5 );
+		$this->assertNotNull( $phantom, 'delete_multiple APCu probe prints its line' );
+		$this->assertFalse( $phantom['value'], 'rolled-back delete leaves no APCu copy for dk1 (raw value ' . (string) $phantom['value'] . ')' );
+		$restored = $this->opLine( $result['lines'], 6 );
+		$this->assertNotNull( $restored, 'delete_multiple restored-row get prints its line' );
+		$this->assertSame( 'dv1', $restored['value'], 'restored dk1 reads back through the database after its APCu copy was cleared in-transaction' );
+		$fresh_dk4 = $this->opLine( $result['lines'], 7 );
+		$this->assertNotNull( $fresh_dk4, 'delete_multiple fresh dk4 get prints its line' );
+		$this->assertSame( 'dv4', $fresh_dk4['value'], 'post-sentinel dk4 was never deleted' );
+	}
+
 }
