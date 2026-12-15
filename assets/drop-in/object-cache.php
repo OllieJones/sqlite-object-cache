@@ -1952,9 +1952,12 @@ class WP_Object_Cache {
       }
     } catch ( Exception $ex ) {
       unset( $this->not_in_persistent_cache [ $name ] );
-      $this->error_log( 'get_by_name', $ex );
-      $this->delete_offending_files();
-      self::drop_dead();
+      /* A busy read is a miss, not corruption: log it and fall through with
+       * fetchsuccess false. Only a corruption-class error deletes the cache
+       * files and ends the request (inside handle_write_failure). */
+      $this->handle_write_failure( 'get_by_name', $ex );
+      $fetchsuccess = false;
+      $data         = null;
     }
     $this->select_times[] = hrtime( true ) - $start;
 
@@ -1997,9 +2000,10 @@ class WP_Object_Cache {
       }
     } catch ( Exception $ex ) {
       unset( $this->not_in_persistent_cache [ $name ] );
-      $this->error_log( 'get_by_name', $ex );
-      $this->delete_offending_files();
-      self::drop_dead();
+      /* Busy reads report as no expiration available; only corruption is fatal. */
+      $this->handle_write_failure( 'get_by_name', $ex );
+
+      return false;
     }
   }
 
@@ -2531,7 +2535,8 @@ class WP_Object_Cache {
         return is_object( $this->cache[ $name ] ) ? clone( $this->cache[ $name ] ) : $this->cache[ $name ];
       }
     } catch ( Exception $ex ) {
-      $this->delete_offending_files();
+      /* Busy is a miss here too; only corruption unlinks and ends the request. */
+      $this->handle_write_failure( 'get', $ex );
 
       ++ $this->get_depth;
 
@@ -2575,7 +2580,8 @@ class WP_Object_Cache {
         return is_object( $this->cache[ $name ] ) ? clone( $this->cache[ $name ] ) : $this->cache[ $name ];
       }
     } catch ( Exception $ex ) {
-      $this->delete_offending_files();
+      /* Busy is a miss here too; only corruption unlinks and ends the request. */
+      $this->handle_write_failure( 'get_by_normalized_name', $ex );
 
       ++ $this->get_depth;
 
