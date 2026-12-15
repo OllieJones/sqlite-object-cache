@@ -304,6 +304,24 @@ class WP_Object_Cache {
   private $addone_stmt;
 
   /**
+   * Prepared statement to increment or decrement one cache element in a single
+   * atomic UPDATE statement.
+   *
+   * @var SQLite3Stmt|null
+   */
+  private $incr_stmt;
+
+  /**
+   * The new value computed by the most recent incr SQL function call on this
+   * connection, and whether it was called at all. Reset by incr() before each
+   * statement execution.
+   *
+   * @var int|float|null
+   */
+  private $incr_callback_value;
+  private $incr_callback_seen = false;
+
+  /**
    * Prepared statement to clear a flagt.
    *
    * @var SQLite3Stmt
@@ -1036,6 +1054,58 @@ class WP_Object_Cache {
       $this->updateone_stmt =
         $this->sqlite->prepare( "UPDATE $tbl SET value = :value, expires = $now + :expires WHERE name = :name;" );
     }
+    /*
+     * One atomic UPDATE for incr/decr. The stored value is a serialized PHP value
+     * (igbinary or serialize()), so SQL cannot do the arithmetic on the blob itself.
+     * A connection-local SQL function computes the new encoded value from the current
+     * encoded value as part of the single UPDATE statement, which SQLite executes
+     * atomically under its write lock. The expires column is not touched, so the
+     * existing TTL is preserved. Connections without createFunction support use the
+     * transactional fallback in incr().
+     *
+     * The statement deliberately has no RETURNING clause: with the PHP SQLite3
+     * binding, fetching a RETURNING row steps the statement again and applies the
+     * UPDATE a second time. The SQL function instead records the value it computed
+     * on this object, and incr() returns that recorded value after the statement
+     * completes, so the returned value is the one the statement wrote.
+     */
+    $this->incr_stmt = null;
+    if ( method_exists( $this->sqlite, 'createFunction' ) ) {
+      $this->sqlite->createFunction(
+        'sqlite_object_cache_incr_value',
+        function ( $value, $offset ) {
+          return $this->incr_encoded_value( $value, (int) $offset );
+        },
+        2
+      );
+      $this->incr_stmt =
+        $this->sqlite->prepare( "UPDATE $tbl SET value = sqlite_object_cache_incr_value(value, :offset) WHERE name = :name AND expires >= $now;" );
+    }
+  }
+
+  /**
+   * Compute the new encoded value for an increment, as part of the atomic UPDATE.
+   * Mirrors the previous in-PHP semantics exactly: a missing or non-numeric stored
+   * value starts from 0, the offset is added, and the result is floored at 0.
+   *
+   * @param mixed $value  The currently stored encoded value.
+   * @param int   $offset The amount to add (negative to decrement).
+   *
+   * @return string The new encoded value.
+   */
+  private function incr_encoded_value( $value, $offset ) {
+    $data    = $this->decode( $value );
+    $current = ( is_int( $data ) || is_float( $data ) || ( is_string( $data ) && is_numeric( $data ) ) ) ? $data : 0;
+    $new     = $current + $offset;
+    if ( $new < 0 ) {
+      $new = 0;
+    }
+    /* Record the value this statement is about to write, for incr() to return. */
+    $this->incr_callback_value = $new;
+    $this->incr_callback_seen  = true;
+    $encoded                   = $this->encode( $new );
+
+    return is_string( $encoded ) ? $encoded : (string) $encoded;
   }
 
   /**
@@ -2571,24 +2641,88 @@ class WP_Object_Cache {
       return false;
     }
 
-    $name = $this->normalize_name( $key, $group );
+    $name   = $this->normalize_name( $key, $group );
+    $offset = (int) $offset;
 
-    $this->transaction_active = true;
-    $this->begin( true );
+    if ( ! $this->incr_stmt ) {
+      return $this->incr_transactional( $name, $offset );
+    }
+
+    /*
+     * One atomic UPDATE statement. It reads the value stored in SQLite, never the
+     * in-request PHP copy, so a value loaded earlier in this request cannot lose
+     * bumps made by other requests in the meantime. A missing or expired item
+     * updates no row and returns false, matching the previous behaviour.
+     */
+    $this->incr_callback_seen  = false;
+    $this->incr_callback_value = null;
+    try {
+      $stmt = $this->incr_stmt;
+      $stmt->bindValue( ':name', $name, SQLITE3_TEXT );
+      $stmt->bindValue( ':offset', $offset, SQLITE3_INTEGER );
+      $result = $stmt->execute();
+      $result->finalize();
+    } catch ( Exception $ex ) {
+      $this->error_log( 'incr', $ex );
+      if ( 5 !== $this->sqlite->lastErrorCode() ) {
+        /* Not a lock: preserve the previous fatal recovery for other failures here.
+         * Busy handling for every write path is generalized in a follow-up change. */
+        $this->delete_offending_files();
+        self::drop_dead();
+      }
+
+      return false;
+    }
+
+    if ( ! $this->incr_callback_seen ) {
+      /* The SQL function never ran, so the UPDATE matched no live row. */
+      unset( $this->cache[ $name ] );
+      $this->not_in_persistent_cache[ $name ] = true;
+
+      return false;
+    }
+
+    $new                    = $this->incr_callback_value;
+    $this->cache[ $name ]   = $new;
+    unset( $this->not_in_persistent_cache[ $name ] );
+    if ( $this->apcu_active ) {
+      /* Drop any APCu copy so the next read in any request reloads the incremented value. */
+      apcu_delete( $this->apcusalt . $name );
+    }
+
+    return $new;
+  }
+
+  /**
+   * Increment fallback for connections without createFunction support.
+   * The read-modify-write runs inside one BEGIN IMMEDIATE transaction, and the
+   * local in-request copy is discarded first so the value read is the stored one.
+   *
+   * @param string $name   Normalized cache name.
+   * @param int    $offset The amount to add (negative to decrement).
+   *
+   * @return int|float|false The item's new value on success, false on failure.
+   */
+  private function incr_transactional( $name, $offset ) {
+    $started_here = ! $this->transaction_active;
+    if ( $started_here ) {
+      $this->transaction_active = true;
+      $this->begin( true );
+    }
+    unset( $this->cache[ $name ] );
     if ( $this->cache_item_not_exists( $name ) ) {
-      $this->commit();
-      $this->transaction_active = false;
+      if ( $started_here ) {
+        $this->commit();
+        $this->transaction_active = false;
+      }
+
       return false;
     }
 
     if ( ! is_numeric( $this->cache[ $name ] ) ) {
       $this->cache[ $name ] = 0;
     }
-
-    $offset = (int) $offset;
-
     $this->cache[ $name ] += $offset;
-
     if ( $this->cache[ $name ] < 0 ) {
       $this->cache[ $name ] = 0;
     }
@@ -2599,8 +2733,11 @@ class WP_Object_Cache {
       $this->put_by_name( $name, $this->cache[ $name ], $expires );
     }
 
-    $this->commit();
-    $this->transaction_active = false;
+    if ( $started_here ) {
+      $this->commit();
+      $this->transaction_active = false;
+    }
+
     return $this->cache[ $name ];
   }
 
