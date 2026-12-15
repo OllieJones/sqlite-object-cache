@@ -1730,20 +1730,32 @@ class WP_Object_Cache {
       }
       $this->transaction_active = true;
       $transaction_size = self::TRANSACTION_SIZE_LIMIT;
+      $committed        = array();
+      $batch_keys       = array();
       foreach ( $data as $key => $value ) {
         $values[ $key ] = $this->add( $key, $value, $group, $expire );
+        $batch_keys[]   = $key;
         /* limit the size of the transaction, hopefully preventing timeouts in other clients */
         if ( -- $transaction_size <= 0 ) {
           if ( ! $this->begin_new_batch() ) {
+            /* begin_new_batch committed the current batch before failing to
+             * begin the next one; those keys keep their recorded results. */
+            foreach ( $batch_keys as $bk ) {
+              $committed[ $bk ] = true;
+            }
             $this->rollback_quietly();
             foreach ( $data as $k => $v ) {
-              if ( ! array_key_exists( $k, $values ) ) {
+              if ( ! isset( $committed[ $k ] ) ) {
                 $values[ $k ] = false;
               }
             }
 
             return $values;
           }
+          foreach ( $batch_keys as $bk ) {
+            $committed[ $bk ] = true;
+          }
+          $batch_keys       = array();
           $transaction_size = self::TRANSACTION_SIZE_LIMIT;
         }
       }
@@ -1752,8 +1764,10 @@ class WP_Object_Cache {
     } catch ( Exception $ex ) {
       $this->rollback_quietly();
       $this->handle_write_failure( 'add_multiple', $ex );
+      /* Keys in a rolled-back batch lose any success claim recorded inside
+       * the transaction; only keys a successful COMMIT reached keep theirs. */
       foreach ( $data as $key => $value ) {
-        if ( ! array_key_exists( $key, $values ) ) {
+        if ( ! isset( $committed[ $key ] ) ) {
           $values[ $key ] = false;
         }
       }
@@ -2255,21 +2269,33 @@ class WP_Object_Cache {
       }
       $this->transaction_active = true;
       $transaction_size = self::TRANSACTION_SIZE_LIMIT;
+      $committed        = array();
+      $batch_keys       = array();
 
       foreach ( $data as $key => $value ) {
         $values[ $key ] = $this->set( $key, $value, $group, $expire );
+        $batch_keys[]   = $key;
         /* limit the size of the transaction, hopefully preventing timeouts in other clients */
         if ( -- $transaction_size <= 0 ) {
           if ( ! $this->begin_new_batch() ) {
+            /* begin_new_batch committed the current batch before failing to
+             * begin the next one; those keys keep their recorded results. */
+            foreach ( $batch_keys as $bk ) {
+              $committed[ $bk ] = true;
+            }
             $this->rollback_quietly();
             foreach ( $data as $k => $v ) {
-              if ( ! array_key_exists( $k, $values ) ) {
+              if ( ! isset( $committed[ $k ] ) ) {
                 $values[ $k ] = false;
               }
             }
 
             return $values;
           }
+          foreach ( $batch_keys as $bk ) {
+            $committed[ $bk ] = true;
+          }
+          $batch_keys       = array();
           $transaction_size = self::TRANSACTION_SIZE_LIMIT;
         }
       }
@@ -2278,8 +2304,10 @@ class WP_Object_Cache {
     } catch ( Exception $ex ) {
       $this->rollback_quietly();
       $this->handle_write_failure( 'set_multiple', $ex );
+      /* Keys in a rolled-back batch lose any success claim recorded inside
+       * the transaction; only keys a successful COMMIT reached keep theirs. */
       foreach ( $data as $key => $value ) {
-        if ( ! array_key_exists( $key, $values ) ) {
+        if ( ! isset( $committed[ $key ] ) ) {
           $values[ $key ] = false;
         }
       }
@@ -2650,22 +2678,34 @@ class WP_Object_Cache {
       }
       $this->transaction_active = true;
       $transaction_size         = self::TRANSACTION_SIZE_LIMIT;
+      $committed                = array();
+      $batch_keys               = array();
 
       foreach ( $keys as $key ) {
         $values[ $key ] = $this->delete( $key, $group );
+        $batch_keys[]   = $key;
         /* limit the size of the transaction, hopefully preventing timeouts in other clients */
         if ( -- $transaction_size <= 0 ) {
           if ( ! $this->begin_new_batch() ) {
+            /* begin_new_batch committed the current batch before failing to
+             * begin the next one; those keys keep their recorded results. */
+            foreach ( $batch_keys as $bk ) {
+              $committed[ $bk ] = true;
+            }
             $this->rollback_quietly();
             foreach ( $keys as $k ) {
-              if ( ! array_key_exists( $k, $values ) ) {
+              if ( ! isset( $committed[ $k ] ) ) {
                 $values[ $k ] = false;
               }
             }
 
             return $values;
           }
-          $transaction_size = self::TRANSACTION_SIZE_LIMIT;
+          foreach ( $batch_keys as $bk ) {
+            $committed[ $bk ] = true;
+          }
+          $batch_keys           = array();
+          $transaction_size     = self::TRANSACTION_SIZE_LIMIT;
         }
       }
       $this->commit();
@@ -2673,8 +2713,10 @@ class WP_Object_Cache {
     } catch ( Exception $ex ) {
       $this->rollback_quietly();
       $this->handle_write_failure( 'delete_multiple', $ex );
+      /* Keys in a rolled-back batch lose any success claim recorded inside
+       * the transaction; only keys a successful COMMIT reached keep theirs. */
       foreach ( $keys as $key ) {
-        if ( ! array_key_exists( $key, $values ) ) {
+        if ( ! isset( $committed[ $key ] ) ) {
           $values[ $key ] = false;
         }
       }
