@@ -613,18 +613,105 @@ class WP_Object_Cache {
   }
 
   /**
+   * Whether an exception is SQLite reporting lock contention (SQLITE_BUSY or
+   * SQLITE_LOCKED), as opposed to a genuine failure. A locked cache file is a
+   * normal occurrence under concurrency and is never, by itself, corruption.
+   *
+   * @param Exception $ex The exception to classify.
+   *
+   * @return bool
+   */
+  private function is_busy_error( $ex ) {
+    $message = $ex->getMessage();
+    if ( false !== strpos( $message, 'database is locked' ) || false !== strpos( $message, 'database table is locked' ) ) {
+      return true;
+    }
+    $codes = array( (int) $ex->getCode() );
+    if ( $this->sqlite ) {
+      $codes[] = (int) $this->sqlite->lastErrorCode();
+    }
+
+    return in_array( 5, $codes, true ) || in_array( 6, $codes, true );
+  }
+
+  /**
+   * Whether an exception is a corruption-class error: the database file itself
+   * is damaged or is not a database at all. These are the only errors for which
+   * deleting the cache files and recreating them is a sensible recovery.
+   * SQLITE_CORRUPT (11) and SQLITE_NOTADB (26), plus their message forms.
+   *
+   * @param Exception $ex The exception to classify.
+   *
+   * @return bool
+   */
+  private function is_corruption_error( $ex ) {
+    $message = $ex->getMessage();
+    if ( false !== strpos( $message, 'database disk image is malformed' )
+         || false !== strpos( $message, 'file is encrypted or is not a database' )
+         || false !== strpos( $message, 'not a database' ) ) {
+      return true;
+    }
+    $codes = array( (int) $ex->getCode() );
+    if ( $this->sqlite ) {
+      $codes[] = (int) $this->sqlite->lastErrorCode();
+    }
+
+    return in_array( 11, $codes, true ) || in_array( 26, $codes, true );
+  }
+
+  /**
+   * Handle a failed write operation. Busy and other non-corruption failures are
+   * logged and reported to the caller as false, per the object-cache API
+   * contract: the request continues and the cache file is left alone. Only a
+   * corruption-class error deletes the cache files and ends the request, so
+   * the next request recreates a clean database.
+   *
+   * @param string    $context Operation name for the log line.
+   * @param Exception $ex      The failure.
+   *
+   * @return bool Always false when it returns.
+   */
+  private function handle_write_failure( $context, $ex ) {
+    $this->error_log( $context, $ex );
+    if ( $this->is_corruption_error( $ex ) ) {
+      $this->delete_offending_files();
+      self::drop_dead();
+    }
+
+    return false;
+  }
+
+  /**
+   * Roll back any transaction this connection has open, ignoring the case
+   * where it has none. Used after a failed batched write so the connection
+   * is left usable.
+   *
+   * @return void
+   */
+  private function rollback_quietly() {
+    try {
+      $this->sqlite->exec( 'ROLLBACK' );
+    } catch ( Exception $ex ) {
+      /* No transaction was active. */
+    }
+    $this->transaction_active = false;
+  }
+
+  /**
    * Begin a transaction.
    *
-   * Retries if a lock is present.
+   * Retries a bounded number of times with doubling backoff while the database
+   * is locked. Returns false when the lock outlasts the retries; the caller
+   * decides what that means for its operation. Non-lock failures are thrown
+   * for the caller to classify with handle_write_failure().
    *
    * @param boolean $immediate True for BEGIN IMMEDIATE.
    *
-   * @return void
-   * @throws Exception
+   * @return bool True if a transaction was begun.
+   * @throws Exception On a non-lock failure.
    */
   private function begin( $immediate = false ) {
 
-    $exception = null;
     $retries    = $this->retries;
     $retry_time = $this->retry_time_us;
     $this->begin_immmediate = $immediate;
@@ -633,12 +720,11 @@ class WP_Object_Cache {
       try {
         $result = $this->sqlite->exec( $immediate ? 'BEGIN IMMEDIATE' : 'BEGIN' );
         if ( $result ) {
-          return;
+          return true;
         }
       } catch ( Exception $ex ) {
-        $exception = $ex;
-        if ( ! str_contains( $ex->getMessage(), 'database is locked' ) || 5 !== $this->sqlite->lastErrorCode() ) {
-          break;
+        if ( ! $this->is_busy_error( $ex ) ) {
+          throw $ex;
         }
         if ( $retries <= 0 ) {
           break;
@@ -647,19 +733,19 @@ class WP_Object_Cache {
         $retry_time += $retry_time;
       }
     }
-    $this->error_log( $immediate ? 'BEGIN IMMEDIATE' : 'BEGIN', $exception );
-    $this->delete_offending_files();
-    self::drop_dead();
+
+    return false;
 
   }
 
   /** COMMIT the present batch and BEGIN a new one.
-   * @return void
+   * @return bool True if the new batch was begun.
    * @throws Exception
    */
   private function begin_new_batch() {
     $this->commit();
-    $this->begin( $this->begin_immmediate );
+
+    return $this->begin( $this->begin_immmediate );
   }
 
   /** COMMIT the present transaction.
@@ -847,9 +933,13 @@ class WP_Object_Cache {
 
         return;
       } catch ( Exception $ex ) {
-        /* something went wrong opening */
+        /* Something went wrong opening. Only a corruption-class failure justifies
+         * deleting the cache files; a busy file is another request's live cache,
+         * so retry the open without unlinking anything. */
         $this->error_log( 'open_connection failure', $ex );
-        $this->delete_offending_files( $retries );
+        if ( $this->is_corruption_error( $ex ) ) {
+          $this->delete_offending_files( $retries );
+        }
       }
     }
   }
@@ -935,7 +1025,11 @@ class WP_Object_Cache {
    * @noinspection SqlResolve
    */
   private function create_object_cache_tables() {
-    $this->begin();
+    if ( ! $this->begin() ) {
+      /* Locked past the retry window while opening. The following prepare calls
+       * will fail and open_connection() will retry the whole open. */
+      return;
+    }
     /* does our table exist?  */
     $query = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND tbl_name = '$this->cache_table_name';";
     if ( 0 === $this->sqlite->querySingle( $query ) ) {
@@ -1002,7 +1096,9 @@ class WP_Object_Cache {
    * @noinspection SqlResolve
    */
   private function maybe_create_stats_table( $tbl ) {
-    $this->begin();
+    if ( ! $this->begin() ) {
+      return;
+    }
     /* Does our table exist?  */
     $q = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND tbl_name = '$tbl';";
     $r = $this->sqlite->querySingle( $q );
@@ -1586,23 +1682,42 @@ class WP_Object_Cache {
     ksort( $data, SORT_NUMERIC );
     try {
       /* use a transaction to accelerate add_multiple */
+      if ( ! $this->begin( true ) ) {
+        foreach ( $data as $key => $value ) {
+          $values[ $key ] = false;
+        }
+
+        return $values;
+      }
       $this->transaction_active = true;
-      $this->begin( true );
       $transaction_size = self::TRANSACTION_SIZE_LIMIT;
       foreach ( $data as $key => $value ) {
         $values[ $key ] = $this->add( $key, $value, $group, $expire );
         /* limit the size of the transaction, hopefully preventing timeouts in other clients */
         if ( -- $transaction_size <= 0 ) {
-          $this->begin_new_batch();
+          if ( ! $this->begin_new_batch() ) {
+            $this->rollback_quietly();
+            foreach ( $data as $k => $v ) {
+              if ( ! array_key_exists( $k, $values ) ) {
+                $values[ $k ] = false;
+              }
+            }
+
+            return $values;
+          }
           $transaction_size = self::TRANSACTION_SIZE_LIMIT;
         }
       }
       $this->commit();
       $this->transaction_active = false;
     } catch ( Exception $ex ) {
-      $this->error_log( 'add_multiple', $ex );
-      $this->delete_offending_files();
-      self::drop_dead();
+      $this->rollback_quietly();
+      $this->handle_write_failure( 'add_multiple', $ex );
+      foreach ( $data as $key => $value ) {
+        if ( ! array_key_exists( $key, $values ) ) {
+          $values[ $key ] = false;
+        }
+      }
     }
 
     return $values;
@@ -1885,7 +2000,7 @@ class WP_Object_Cache {
    * @param string $group Optional. Where to group the cache contents. Default 'default'.
    * @param int $expire Optional. Not used.
    *
-   * @return bool True if contents were set, false if key is invalid.
+   * @return bool True if contents were set, false if key is invalid or the persistent write failed.
    * @since 2.0.0
    * @since 6.1.0 Returns false if cache key is invalid.
    *
@@ -1908,11 +2023,11 @@ class WP_Object_Cache {
       return true;
     }
 
-    $start = hrtime( true );
-    $this->put_by_name( $name, $data, $expire );
+    $start  = hrtime( true );
+    $result = $this->put_by_name( $name, $data, $expire );
     $this->insert_times[] = hrtime( true ) - $start;
 
-    return true;
+    return $result;
   }
 
   /**
@@ -1947,7 +2062,7 @@ class WP_Object_Cache {
         return true;
       } catch ( Exception $ex ) {
         $exception = $ex;
-        if ( ! str_contains( $ex->getMessage(), 'database is locked' ) || 5 !== $this->sqlite->lastErrorCode() ) {
+        if ( ! $this->is_busy_error( $ex ) ) {
           break;
         }
       }
@@ -1955,9 +2070,9 @@ class WP_Object_Cache {
       $retry_time += $retry_time;
     }
     if ( $exception ) {
-      $this->error_log( 'put_by_name', $exception );
-      $this->delete_offending_files();
-      self::drop_dead();
+      /* Busy past the retry window, or another failure: log it and report false.
+       * Only a corruption-class error deletes the cache files and ends the request. */
+      $this->handle_write_failure( 'put_by_name', $exception );
     }
     return false;
   }
@@ -1998,8 +2113,13 @@ class WP_Object_Cache {
        * Need to try update, then do insert if need be.
        * Race conditions are possible, hence BEGIN / COMMIT
        */
+      $began_here = false;
       if ( ! $this->transaction_active ) {
-        $this->begin( true );
+        $began_here = $this->begin( true );
+        if ( ! $began_here ) {
+          return false;
+        }
+        $this->transaction_active = true;
       }
       $stmt = $this->updateone_stmt;
       $stmt->bindValue( ':name', $name, SQLITE3_TEXT );
@@ -2017,8 +2137,9 @@ class WP_Object_Cache {
         $result->finalize();
 
       }
-      if ( ! $this->transaction_active ) {
+      if ( $began_here ) {
         $this->commit();
+        $this->transaction_active = false;
       }
     }
     return true;
@@ -2061,7 +2182,7 @@ class WP_Object_Cache {
    * @param int $expire Optional. When to expire the cache contents, in seconds.
    *                       Default 0 (no expiration).
    *
-   * @return bool[] Array of return values, grouped by key. Each value is always true.
+   * @return bool[] Array of return values, grouped by key.
    * @since 6.0.0
    */
   public function set_multiple( array &$data, $group = '', $expire = 0 ) {
@@ -2073,24 +2194,43 @@ class WP_Object_Cache {
     ksort( $data, SORT_NUMERIC );
     try {
       /* use a transaction to accelerate set_multiple */
+      if ( ! $this->begin( true ) ) {
+        foreach ( $data as $key => $value ) {
+          $values[ $key ] = false;
+        }
+
+        return $values;
+      }
       $this->transaction_active = true;
-      $this->begin( true );
       $transaction_size = self::TRANSACTION_SIZE_LIMIT;
 
       foreach ( $data as $key => $value ) {
         $values[ $key ] = $this->set( $key, $value, $group, $expire );
         /* limit the size of the transaction, hopefully preventing timeouts in other clients */
         if ( -- $transaction_size <= 0 ) {
-          $this->begin_new_batch();
+          if ( ! $this->begin_new_batch() ) {
+            $this->rollback_quietly();
+            foreach ( $data as $k => $v ) {
+              if ( ! array_key_exists( $k, $values ) ) {
+                $values[ $k ] = false;
+              }
+            }
+
+            return $values;
+          }
           $transaction_size = self::TRANSACTION_SIZE_LIMIT;
         }
       }
       $this->commit();
       $this->transaction_active = false;
     } catch ( Exception $ex ) {
-      $this->error_log( 'set_multiple', $ex );
-      $this->delete_offending_files();
-      self::drop_dead();
+      $this->rollback_quietly();
+      $this->handle_write_failure( 'set_multiple', $ex );
+      foreach ( $data as $key => $value ) {
+        if ( ! array_key_exists( $key, $values ) ) {
+          $values[ $key ] = false;
+        }
+      }
     }
 
     return $values;
@@ -2193,8 +2333,8 @@ class WP_Object_Cache {
       $runs = $this->runs( $intkeys, $this->erode_gaps );
 
       /* use a transaction to accelerate get_multiple */
-      $this->transaction_active = true;
-      $this->begin( );
+      $begun = $this->begin( );
+      $this->transaction_active = $begun;
       $transaction_size = self::TRANSACTION_SIZE_LIMIT;
 
       /* Start by loading the consecutive runs of int keys */
@@ -2235,7 +2375,9 @@ class WP_Object_Cache {
         $resultset->finalize();
         /* limit the size of the transaction, hopefully preventing timeouts in other clients */
         if ( -- $transaction_size <= 0 ) {
-          $this->begin_new_batch();
+          if ( $begun ) {
+            $begun = $this->begin_new_batch();
+          }
           $transaction_size = self::TRANSACTION_SIZE_LIMIT;
         }
       }
@@ -2249,7 +2391,9 @@ class WP_Object_Cache {
           }
           /* limit the size of the transaction, hopefully preventing timeouts in other clients */
           if ( -- $transaction_size <= 0 ) {
-            $this->begin_new_batch();
+            if ( $begun ) {
+              $begun = $this->begin_new_batch();
+            }
             $transaction_size = self::TRANSACTION_SIZE_LIMIT;
           }
         }
@@ -2263,17 +2407,22 @@ class WP_Object_Cache {
           }
           /* limit the size of the transaction, hopefully preventing timeouts in other clients */
           if ( -- $transaction_size <= 0 ) {
-            $this->begin_new_batch();
+            if ( $begun ) {
+              $begun = $this->begin_new_batch();
+            }
             $transaction_size = self::TRANSACTION_SIZE_LIMIT;
           }
         }
       }
-      $this->commit();
+      if ( $begun ) {
+        $this->commit();
+      }
       $this->transaction_active = false;
     } catch ( Exception $ex ) {
-      $this->error_log( 'get_multiple', $ex );
-      $this->delete_offending_files();
-      self::drop_dead();
+      $this->rollback_quietly();
+      /* A failed snapshot read degrades to the values already gathered, with
+       * unfetched keys reported as misses. Only corruption is fatal here. */
+      $this->handle_write_failure( 'get_multiple', $ex );
     }
     $this->get_multiple_keys []  = count( $input_keys );
     $this->get_multiple_times [] = hrtime( true ) - $start;
@@ -2437,20 +2586,45 @@ class WP_Object_Cache {
     $values = array();
 
     /* use a transaction to accelerate delete_multiple */
-    $transaction_size         = self::TRANSACTION_SIZE_LIMIT;
-    $this->transaction_active = true;
-    $this->begin( true );
+    try {
+      if ( ! $this->begin( true ) ) {
+        foreach ( $keys as $key ) {
+          $values[ $key ] = false;
+        }
 
-    foreach ( $keys as $key ) {
-      $values[ $key ] = $this->delete( $key, $group );
-      /* limit the size of the transaction, hopefully preventing timeouts in other clients */
-      if ( -- $transaction_size <= 0 ) {
-        $this->begin_new_batch();
-        $transaction_size = self::TRANSACTION_SIZE_LIMIT;
+        return $values;
+      }
+      $this->transaction_active = true;
+      $transaction_size         = self::TRANSACTION_SIZE_LIMIT;
+
+      foreach ( $keys as $key ) {
+        $values[ $key ] = $this->delete( $key, $group );
+        /* limit the size of the transaction, hopefully preventing timeouts in other clients */
+        if ( -- $transaction_size <= 0 ) {
+          if ( ! $this->begin_new_batch() ) {
+            $this->rollback_quietly();
+            foreach ( $keys as $k ) {
+              if ( ! array_key_exists( $k, $values ) ) {
+                $values[ $k ] = false;
+              }
+            }
+
+            return $values;
+          }
+          $transaction_size = self::TRANSACTION_SIZE_LIMIT;
+        }
+      }
+      $this->commit();
+      $this->transaction_active = false;
+    } catch ( Exception $ex ) {
+      $this->rollback_quietly();
+      $this->handle_write_failure( 'delete_multiple', $ex );
+      foreach ( $keys as $key ) {
+        if ( ! array_key_exists( $key, $values ) ) {
+          $values[ $key ] = false;
+        }
       }
     }
-    $this->commit();
-    $this->transaction_active = false;
 
     return $values;
   }
@@ -2475,9 +2649,8 @@ class WP_Object_Cache {
 
     $name = $this->normalize_name( $key, $group );
     unset ( $this->cache[ $name ] );
-    $this->delete_by_name( $name );
 
-    return true;
+    return $this->delete_by_name( $name );
   }
 
   /**
@@ -2589,7 +2762,7 @@ class WP_Object_Cache {
    *
    * @param string $name What to call the contents in the cache.
    *
-   * @return void
+   * @return bool True if the delete was executed, false if it failed.
    */
   private function delete_by_name( $name ) {
     $exception                              = null;
@@ -2608,10 +2781,10 @@ class WP_Object_Cache {
         $result->finalize();
         $this->delete_times[] = hrtime( true ) - $start;
 
-        return;
+        return true;
       } catch ( Exception $ex ) {
         $exception = $ex;
-        if ( ! str_contains( $ex->getMessage(), 'database is locked' ) || 5 !== $this->sqlite->lastErrorCode() ) {
+        if ( ! $this->is_busy_error( $ex ) ) {
           break;
         }
       }
@@ -2619,10 +2792,10 @@ class WP_Object_Cache {
       $retry_time += $retry_time;
     }
     if ( $exception ) {
-      $this->error_log( 'delete_by_name', $exception );
-      $this->delete_offending_files();
-      self::drop_dead();
+      $this->handle_write_failure( 'delete_by_name', $exception );
     }
+
+    return false;
   }
 
   /**
@@ -2654,22 +2827,37 @@ class WP_Object_Cache {
      * bumps made by other requests in the meantime. A missing or expired item
      * updates no row and returns false, matching the previous behaviour.
      */
-    $this->incr_callback_seen  = false;
-    $this->incr_callback_value = null;
-    try {
-      $stmt = $this->incr_stmt;
-      $stmt->bindValue( ':name', $name, SQLITE3_TEXT );
-      $stmt->bindValue( ':offset', $offset, SQLITE3_INTEGER );
-      $result = $stmt->execute();
-      $result->finalize();
-    } catch ( Exception $ex ) {
-      $this->error_log( 'incr', $ex );
-      if ( 5 !== $this->sqlite->lastErrorCode() ) {
-        /* Not a lock: preserve the previous fatal recovery for other failures here.
-         * Busy handling for every write path is generalized in a follow-up change. */
-        $this->delete_offending_files();
-        self::drop_dead();
+    $exception  = null;
+    $retries    = $this->retries;
+    $retry_time = $this->retry_time_us;
+    $done       = false;
+    while ( $retries -- > 0 ) {
+      $this->incr_callback_seen  = false;
+      $this->incr_callback_value = null;
+      try {
+        $stmt = $this->incr_stmt;
+        $stmt->bindValue( ':name', $name, SQLITE3_TEXT );
+        $stmt->bindValue( ':offset', $offset, SQLITE3_INTEGER );
+        $result = $stmt->execute();
+        $result->finalize();
+        $done = true;
+        break;
+      } catch ( Exception $ex ) {
+        $exception = $ex;
+        if ( ! $this->is_busy_error( $ex ) ) {
+          break;
+        }
+        if ( $retries <= 0 ) {
+          break;
+        }
+        usleep( $retry_time );
+        $retry_time += $retry_time;
       }
+    }
+    if ( ! $done ) {
+      /* Locked past the retry window, or another failure: report false. Only a
+       * corruption-class error deletes the cache files and ends the request. */
+      $this->handle_write_failure( 'incr', $exception );
 
       return false;
     }
@@ -2706,8 +2894,16 @@ class WP_Object_Cache {
   private function incr_transactional( $name, $offset ) {
     $started_here = ! $this->transaction_active;
     if ( $started_here ) {
+      try {
+        if ( ! $this->begin( true ) ) {
+          return false;
+        }
+      } catch ( Exception $ex ) {
+        $this->handle_write_failure( 'incr', $ex );
+
+        return false;
+      }
       $this->transaction_active = true;
-      $this->begin( true );
     }
     unset( $this->cache[ $name ] );
     if ( $this->cache_item_not_exists( $name ) ) {
@@ -2729,8 +2925,9 @@ class WP_Object_Cache {
 
     /* Maintain the original TTL on these incremented items. */
     $expires = $this->get_expiration_by_name( $name );
+    $written = true;
     if ( false !== $expires ) {
-      $this->put_by_name( $name, $this->cache[ $name ], $expires );
+      $written = $this->put_by_name( $name, $this->cache[ $name ], $expires );
     }
 
     if ( $started_here ) {
@@ -2738,7 +2935,7 @@ class WP_Object_Cache {
       $this->transaction_active = false;
     }
 
-    return $this->cache[ $name ];
+    return $written ? $this->cache[ $name ] : false;
   }
 
   /**
@@ -2814,7 +3011,9 @@ class WP_Object_Cache {
       }
     } catch ( Exception $ex ) {
       $this->error_log( 'flush failure, recreate cache.', $ex );
-      $this->delete_offending_files();
+      if ( $this->is_corruption_error( $ex ) ) {
+        $this->delete_offending_files();
+      }
     }
 
     return true;
@@ -2878,7 +3077,9 @@ class WP_Object_Cache {
       $result->finalize();
     } catch ( Exception $ex ) {
       $this->error_log( 'flush_group', $ex );
-      $this->delete_offending_files();
+      if ( $this->is_corruption_error( $ex ) ) {
+        $this->delete_offending_files();
+      }
     }
     foreach ( $names_to_flush as $name ) {
       unset ( $this->cache[ $name ] );
@@ -3147,9 +3348,9 @@ class WP_Object_Cache {
       $already = 1 === $this->sqlite->changes();
       $result->finalize();
     } catch ( Exception $e ) {
-      $this->error_log( 'clear_flag', $e );
-      $this->delete_offending_files();
-      self::drop_dead();
+      $this->handle_write_failure( 'clear_flag', $e );
+
+      return false;
     }
     return $already;
   }
