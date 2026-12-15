@@ -1310,4 +1310,111 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Pin: a refused write resyncs local
+	 * state to persistent state. Under a held lock, set(new)
+	 * returns false and the following non-force get returns the
+	 * seeded persistent value (not the unwritten new one);
+	 * delete returns false and the following non-force get
+	 * again returns the seeded value (not a false miss from a
+	 * stale not-in-persistent mark). Fresh read-back after
+	 * release confirms the database never changed.
+	 */
+	public function testFailedSetAndDeleteResyncLocalState(): void {
+		$encodings = $this->encodings();
+		foreach ( $encodings as $encoding ) {
+			$cache  = $this->initCache(
+				$encoding,
+				array(
+					array(
+						'key'   => 'other',
+						'value' => 'old',
+						'group' => 'default',
+					),
+				)
+			);
+			$holder = $this->spawnHolder( $cache['sqlite_path'] );
+			try {
+				$result = $this->runOps(
+					$encoding,
+					$cache['db_file'],
+					array(
+						array(
+							'op'    => 'get',
+							'key'   => 'other',
+							'force' => true,
+						),
+						array(
+							'op'    => 'set',
+							'key'   => 'other',
+							'value' => 'new',
+						),
+						array(
+							'op'    => 'get',
+							'key'   => 'other',
+							'force' => false,
+						),
+						array(
+							'op'  => 'delete',
+							'key' => 'other',
+						),
+						array(
+							'op'    => 'get',
+							'key'   => 'other',
+							'force' => false,
+						),
+					),
+					array(
+						'timeout_ms'    => 50,
+						'retries'       => 6,
+						'retry_time_ms' => 10,
+					)
+				);
+			} finally {
+				$holder_result = $this->releaseHolder( $holder );
+			}
+			$this->assertSame( 0, $holder_result['exit'], $encoding . ' holder exits cleanly on release' );
+			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $encoding . ' worker stays alive through the refused writes' );
+
+			$prime = $this->opLine( $result['lines'], 0 );
+			$this->assertNotNull( $prime, $encoding . ' priming get prints its line' );
+			$this->assertSame( 'old', $prime['value'], $encoding . ' priming force get sees the seeded value' );
+
+			$set = $this->opLine( $result['lines'], 1 );
+			$this->assertNotNull( $set, $encoding . ' refused set prints its line' );
+			$this->assertFalse( $set['value'], $encoding . ' refused set returns false' );
+			$after_set = $this->opLine( $result['lines'], 2 );
+			$this->assertNotNull( $after_set, $encoding . ' get after refused set prints its line' );
+			$this->assertSame(
+				'old',
+				$after_set['value'],
+				$encoding . ' local state resyncs after refused set: non-force get returns the persistent value (raw type ' . (string) $after_set['type'] . ', raw value ' . (string) $after_set['value'] . ')'
+			);
+
+			$delete = $this->opLine( $result['lines'], 3 );
+			$this->assertNotNull( $delete, $encoding . ' refused delete prints its line' );
+			$this->assertFalse( $delete['value'], $encoding . ' refused delete returns false' );
+			$after_delete = $this->opLine( $result['lines'], 4 );
+			$this->assertNotNull( $after_delete, $encoding . ' get after refused delete prints its line' );
+			$this->assertSame(
+				'old',
+				$after_delete['value'],
+				$encoding . ' local state resyncs after refused delete: non-force get returns the persistent value (raw type ' . (string) $after_delete['type'] . ', raw value ' . (string) $after_delete['value'] . ')'
+			);
+
+			$read = $this->runWorker(
+				'get_value',
+				$cache['db_file'],
+				$encoding,
+				array(
+					'key'   => 'other',
+					'force' => true,
+				)
+			);
+			$get  = $this->findEvent( $read['lines'], 'get' );
+			$this->assertNotNull( $get, $encoding . ' fresh read-back after release prints its line' );
+			$this->assertSame( 'old', $get['value'], $encoding . ' persistent value never changed under the refused writes' );
+		}
+	}
+
 }
