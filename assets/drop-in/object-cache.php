@@ -3016,7 +3016,7 @@ class WP_Object_Cache {
    *
    * @param bool $vacuum True to do a VACUUM operation.
    *
-   * @return bool Always returns true.
+   * @return bool True on success, false when the flush was refused (for example the cache file stayed locked past its busy timeout).
    * @since 2.0.0
    */
   public function flush( $vacuum = false ) {
@@ -3055,10 +3055,11 @@ class WP_Object_Cache {
         $this->vacuum();
       }
     } catch ( Exception $ex ) {
-      $this->error_log( 'flush failure, recreate cache.', $ex );
-      if ( $this->is_corruption_error( $ex ) ) {
-        $this->delete_offending_files();
-      }
+      /* Busy is not corruption: report the refused flush honestly and leave
+       * the files alone. Only a corruption-class error recreates the cache. */
+      $this->handle_write_failure( 'flush failure', $ex );
+
+      return false;
     }
 
     return true;
@@ -3102,7 +3103,7 @@ class WP_Object_Cache {
    *
    * @param string $group Name of group to remove from cache.
    *
-   * @return true Always returns true.
+   * @return bool True on success, false when the flush was refused.
    * @since 6.1.0
    */
   public function flush_group( $group ) {
@@ -3121,10 +3122,11 @@ class WP_Object_Cache {
       $result = $stmt->execute();
       $result->finalize();
     } catch ( Exception $ex ) {
-      $this->error_log( 'flush_group', $ex );
-      if ( $this->is_corruption_error( $ex ) ) {
-        $this->delete_offending_files();
-      }
+      /* Busy is not corruption: report false and keep the local entries that
+       * still match the persistent rows. Only corruption is fatal here. */
+      $this->handle_write_failure( 'flush_group', $ex );
+
+      return false;
     }
     foreach ( $names_to_flush as $name ) {
       unset ( $this->cache[ $name ] );
