@@ -1,7 +1,7 @@
 <?php
 /**
- * Subprocess worker for the SQLite object-cache drop-in unit tests
- * . Each invocation is a fresh PHP process that loads
+ * Subprocess worker for the SQLite object-cache drop-in unit tests.
+ * Each invocation is a fresh PHP process that loads
  * the tracked drop-in asset directly, so barrier, lock-held, and
  * fresh-process read-back legs never pollute the PHPUnit process
  * with drop-in constants or classes.
@@ -15,14 +15,14 @@
  * asset in this repo: apply_filters, is_multisite, get_current_blog_id,
  * wp_is_writable, __, wp_load_translations_early,
  * wp_suspend_cache_addition, _doing_it_wrong, _deprecated_function,
- * get_option, update_option, maybe_serialize, maybe_unserialize and
- * is_serialized. sanitize_key comes from the real core
- * wp-includes/formatting.php when present (the file the unit
- * bootstrap contract endorses loading for pure helpers); the
- * serialize trio stays hand-copied because core's functions.php
- * drags the locale and registry cascade the unit bootstrap
- * deliberately avoids. A worker process loads no WordPress, so
- * these definitions cannot shadow the real functions.
+ * get_option, update_option, maybe_serialize, maybe_unserialize,
+ * is_serialized and sanitize_key. sanitize_key is a stub that
+ * approximates core sanitize_key for the test group names the
+ * drop-in passes it, and the serialize trio stays hand-copied
+ * because core's functions.php drags the locale and registry
+ * cascade the unit bootstrap deliberately avoids. A worker
+ * process loads no WordPress, so these definitions cannot
+ * shadow the real functions.
  *
  * @package SQLiteObjectCacheTests
  */
@@ -38,13 +38,6 @@ $encoding    = $argv[4] ?? 'igbinary';
 $params      = json_decode( $argv[5] ?? '{}', true );
 if ( ! is_array( $params ) ) {
 	$params = array();
-}
-
-// Real core formatting helpers (sanitize_key and friends) when the
-// checkout carries them; the guarded stubs below cover the rest.
-$worker_abspath = dirname( __DIR__, 2 ) . '/web/wp/';
-if ( file_exists( $worker_abspath . 'wp-includes/formatting.php' ) ) {
-	require_once $worker_abspath . 'wp-includes/formatting.php';
 }
 
 if ( ! function_exists( 'apply_filters' ) ) {
@@ -220,7 +213,7 @@ if ( 'hold_lock' === $worker_mode ) {
 
 $worker_root = dirname( __DIR__, 2 );
 if ( ! defined( 'ABSPATH' ) ) {
-	define( 'ABSPATH', $worker_root . '/web/wp/' );
+	define( 'ABSPATH', $worker_root . '/' );
 }
 if ( ! defined( 'DAY_IN_SECONDS' ) ) {
 	define( 'DAY_IN_SECONDS', 86400 );

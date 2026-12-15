@@ -412,7 +412,7 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 	}
 
 	/**
-	 * the earlier pin  characterization: the
+	 * Characterization of the earlier pin: the
 	 * transactional incr fallback, forced through the
 	 * incr_stmt seam (no production path in this build can
 	 * select it, because createFunction always exists).
@@ -2390,7 +2390,7 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 			);
 			$active = $this->opLine( $result['lines'], 0 );
 			if ( null === $active || true !== ( $active['value'] ?? null ) ) {
-				$this->markTestSkipped( 'APCu not active in the worker runtime; the the rollback resync local-resync pin covers rollback resync without APCu (apcu_active probe: ' . (string) json_encode( $active['value'] ?? null ) . ')' );
+				$this->markTestSkipped( 'APCu not active in the worker runtime; the rollback resync local-resync pin covers rollback resync without APCu (apcu_active probe: ' . (string) json_encode( $active['value'] ?? null ) . ')' );
 			}
 			$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), $method . ' APCu worker stays alive through the rollback' );
 
@@ -2493,7 +2493,7 @@ final class SqliteObjectCacheDropinTest extends TestCase {
 		);
 		$active = $this->opLine( $result['lines'], 0 );
 		if ( null === $active || true !== ( $active['value'] ?? null ) ) {
-			$this->markTestSkipped( 'APCu not active in the worker runtime; the the rollback resync local-resync pin covers rollback resync without APCu (apcu_active probe: ' . (string) json_encode( $active['value'] ?? null ) . ')' );
+			$this->markTestSkipped( 'APCu not active in the worker runtime; the rollback resync local-resync pin covers rollback resync without APCu (apcu_active probe: ' . (string) json_encode( $active['value'] ?? null ) . ')' );
 		}
 		$this->assertNotNull( $this->findEvent( $result['lines'], 'done' ), 'delete_multiple APCu worker stays alive through the rollback' );
 		$batch = $this->opLine( $result['lines'], 3 );
