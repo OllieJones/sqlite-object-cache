@@ -752,6 +752,12 @@ class WP_Object_Cache {
       $name = $this->normalize_name( $key, $group );
       unset( $this->cache[ $name ] );
       unset( $this->not_in_persistent_cache[ $name ] );
+      if ( $this->apcu_active ) {
+        /* APCu copies written inside the rolled-back transaction must not
+         * survive it: readers check APCu first and would serve rows the
+         * database no longer has. */
+        apcu_delete( $this->apcusalt . $name );
+      }
     }
   }
 
