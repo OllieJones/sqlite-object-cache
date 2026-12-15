@@ -927,6 +927,7 @@ class WP_Object_Cache {
       return;
     }
     $retries = 3;
+    $last    = null;
     while ( $retries -- > 0 ) {
       try {
         $this->actual_open_connection();
@@ -935,13 +936,32 @@ class WP_Object_Cache {
       } catch ( Exception $ex ) {
         /* Something went wrong opening. Only a corruption-class failure justifies
          * deleting the cache files; a busy file is another request's live cache,
-         * so retry the open without unlinking anything. */
+         * so retry the open without unlinking anything. Close and clear the
+         * half-open connection so a retry never inherits prepared-state or a
+         * locked handle from the failed attempt. */
+        $last = $ex;
         $this->error_log( 'open_connection failure', $ex );
+        if ( $this->sqlite ) {
+          try {
+            $this->sqlite->close();
+          } catch ( Exception $close_ex ) {
+            unset( $close_ex );
+          }
+          $this->sqlite = null;
+        }
         if ( $this->is_corruption_error( $ex ) ) {
           $this->delete_offending_files( $retries );
         }
       }
     }
+    /* Never return a half-initialized object: prepared statements may be
+     * absent when the open fails this way, and every later call would die
+     * with an Error on null instead of a diagnosable failure here. */
+    throw new RuntimeException(
+      'SQLite Object Cache connection failed: ' . ( $last ? $last->getMessage() : 'unknown error' ),
+      0,
+      $last
+    );
   }
 
   /**
@@ -3803,7 +3823,9 @@ class SQLite_Object_Cache_Reaper {
     $this->db = $db;
   }
   public function __destruct() {
-    $this->db->close();
+    if ( $this->db ) {
+      $this->db->close();
+    }
     unset( $this->db );
   }
 }
