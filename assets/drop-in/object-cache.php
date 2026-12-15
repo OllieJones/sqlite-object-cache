@@ -538,6 +538,12 @@ class WP_Object_Cache {
    */
   private $begin_immmediate = false;
   /**
+   * @var bool A write failed non-busy while a batch transaction was active,
+   *           which is how a rolled-back transaction surfaces (the batch
+   *           itself was rolled back under the failed statement).
+   */
+  private $batch_rolled_back = false;
+  /**
    * @var int Number of times to retry a blocked operation.
    */
   private $retries = 6;
@@ -728,6 +734,25 @@ class WP_Object_Cache {
       /* No transaction was active. */
     }
     $this->transaction_active = false;
+  }
+
+  /**
+   * Resync local state for keys whose batch never committed: discard any
+   * local copy written inside the rolled-back transaction and forget any
+   * not-in-persistent mark, so the next read reloads the persistent state
+   * (absent for a rolled-back set, restored for a rolled-back delete).
+   *
+   * @param array $keys  Cache keys (not normalized names).
+   * @param string $group Cache group the keys belong to.
+   *
+   * @return void
+   */
+  private function resync_batch_keys( $keys, $group ) {
+    foreach ( $keys as $key ) {
+      $name = $this->normalize_name( $key, $group );
+      unset( $this->cache[ $name ] );
+      unset( $this->not_in_persistent_cache[ $name ] );
+    }
   }
 
   /**
@@ -1748,9 +1773,15 @@ class WP_Object_Cache {
       $transaction_size = self::TRANSACTION_SIZE_LIMIT;
       $committed        = array();
       $batch_keys       = array();
+      $this->batch_rolled_back = false;
       foreach ( $data as $key => $value ) {
         $values[ $key ] = $this->add( $key, $value, $group, $expire );
         $batch_keys[]   = $key;
+        if ( $this->batch_rolled_back ) {
+          /* The batch transaction was rolled back under the failed key:
+           * stop here instead of letting later keys run in autocommit. */
+          break;
+        }
         /* limit the size of the transaction, hopefully preventing timeouts in other clients */
         if ( -- $transaction_size <= 0 ) {
           if ( ! $this->begin_new_batch() ) {
@@ -1775,18 +1806,35 @@ class WP_Object_Cache {
           $transaction_size = self::TRANSACTION_SIZE_LIMIT;
         }
       }
+      if ( $this->batch_rolled_back ) {
+        $this->rollback_quietly();
+        $uncommitted = array();
+        foreach ( $data as $key => $value ) {
+          if ( ! isset( $committed[ $key ] ) ) {
+            $values[ $key ] = false;
+            $uncommitted[]  = $key;
+          }
+        }
+        $this->resync_batch_keys( $uncommitted, $group );
+
+        return $values;
+      }
       $this->commit();
       $this->transaction_active = false;
     } catch ( Exception $ex ) {
       $this->rollback_quietly();
       $this->handle_write_failure( 'add_multiple', $ex );
       /* Keys in a rolled-back batch lose any success claim recorded inside
-       * the transaction; only keys a successful COMMIT reached keep theirs. */
+       * the transaction; only keys a successful COMMIT reached keep theirs.
+       * Their local copies resync to the surviving persistent state. */
+      $uncommitted = array();
       foreach ( $data as $key => $value ) {
         if ( ! isset( $committed[ $key ] ) ) {
           $values[ $key ] = false;
+          $uncommitted[]  = $key;
         }
       }
+      $this->resync_batch_keys( $uncommitted, $group );
     }
 
     return $values;
@@ -2145,6 +2193,13 @@ class WP_Object_Cache {
       } catch ( Exception $ex ) {
         $exception = $ex;
         if ( ! $this->is_busy_error( $ex ) ) {
+          if ( $this->transaction_active ) {
+            /* A non-busy failure inside a batch transaction (for example a
+             * RAISE ROLLBACK trigger) has already rolled the batch back
+             * under this statement; tell the batch loop to stop instead
+             * of letting later keys run on in autocommit. */
+            $this->batch_rolled_back = true;
+          }
           break;
         }
       }
@@ -2287,10 +2342,16 @@ class WP_Object_Cache {
       $transaction_size = self::TRANSACTION_SIZE_LIMIT;
       $committed        = array();
       $batch_keys       = array();
+      $this->batch_rolled_back = false;
 
       foreach ( $data as $key => $value ) {
         $values[ $key ] = $this->set( $key, $value, $group, $expire );
         $batch_keys[]   = $key;
+        if ( $this->batch_rolled_back ) {
+          /* The batch transaction was rolled back under the failed key:
+           * stop here instead of letting later keys run in autocommit. */
+          break;
+        }
         /* limit the size of the transaction, hopefully preventing timeouts in other clients */
         if ( -- $transaction_size <= 0 ) {
           if ( ! $this->begin_new_batch() ) {
@@ -2315,18 +2376,35 @@ class WP_Object_Cache {
           $transaction_size = self::TRANSACTION_SIZE_LIMIT;
         }
       }
+      if ( $this->batch_rolled_back ) {
+        $this->rollback_quietly();
+        $uncommitted = array();
+        foreach ( $data as $key => $value ) {
+          if ( ! isset( $committed[ $key ] ) ) {
+            $values[ $key ] = false;
+            $uncommitted[]  = $key;
+          }
+        }
+        $this->resync_batch_keys( $uncommitted, $group );
+
+        return $values;
+      }
       $this->commit();
       $this->transaction_active = false;
     } catch ( Exception $ex ) {
       $this->rollback_quietly();
       $this->handle_write_failure( 'set_multiple', $ex );
       /* Keys in a rolled-back batch lose any success claim recorded inside
-       * the transaction; only keys a successful COMMIT reached keep theirs. */
+       * the transaction; only keys a successful COMMIT reached keep theirs.
+       * Their local copies resync to the surviving persistent state. */
+      $uncommitted = array();
       foreach ( $data as $key => $value ) {
         if ( ! isset( $committed[ $key ] ) ) {
           $values[ $key ] = false;
+          $uncommitted[]  = $key;
         }
       }
+      $this->resync_batch_keys( $uncommitted, $group );
     }
 
     return $values;
@@ -2696,10 +2774,16 @@ class WP_Object_Cache {
       $transaction_size         = self::TRANSACTION_SIZE_LIMIT;
       $committed                = array();
       $batch_keys               = array();
+      $this->batch_rolled_back  = false;
 
       foreach ( $keys as $key ) {
         $values[ $key ] = $this->delete( $key, $group );
         $batch_keys[]   = $key;
+        if ( $this->batch_rolled_back ) {
+          /* The batch transaction was rolled back under the failed key:
+           * stop here instead of letting later keys run in autocommit. */
+          break;
+        }
         /* limit the size of the transaction, hopefully preventing timeouts in other clients */
         if ( -- $transaction_size <= 0 ) {
           if ( ! $this->begin_new_batch() ) {
@@ -2724,18 +2808,35 @@ class WP_Object_Cache {
           $transaction_size     = self::TRANSACTION_SIZE_LIMIT;
         }
       }
+      if ( $this->batch_rolled_back ) {
+        $this->rollback_quietly();
+        $uncommitted = array();
+        foreach ( $keys as $key ) {
+          if ( ! isset( $committed[ $key ] ) ) {
+            $values[ $key ] = false;
+            $uncommitted[]  = $key;
+          }
+        }
+        $this->resync_batch_keys( $uncommitted, $group );
+
+        return $values;
+      }
       $this->commit();
       $this->transaction_active = false;
     } catch ( Exception $ex ) {
       $this->rollback_quietly();
       $this->handle_write_failure( 'delete_multiple', $ex );
       /* Keys in a rolled-back batch lose any success claim recorded inside
-       * the transaction; only keys a successful COMMIT reached keep theirs. */
+       * the transaction; only keys a successful COMMIT reached keep theirs.
+       * Their local marks resync so restored rows are visible again. */
+      $uncommitted = array();
       foreach ( $keys as $key ) {
         if ( ! isset( $committed[ $key ] ) ) {
           $values[ $key ] = false;
+          $uncommitted[]  = $key;
         }
       }
+      $this->resync_batch_keys( $uncommitted, $group );
     }
 
     return $values;
@@ -2907,6 +3008,12 @@ class WP_Object_Cache {
       } catch ( Exception $ex ) {
         $exception = $ex;
         if ( ! $this->is_busy_error( $ex ) ) {
+          if ( $this->transaction_active ) {
+            /* As in put_by_name: a non-busy failure inside a batch
+             * transaction means the batch was rolled back under this
+             * statement; the batch loop must stop here. */
+            $this->batch_rolled_back = true;
+          }
           break;
         }
       }
