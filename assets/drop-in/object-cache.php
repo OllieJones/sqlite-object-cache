@@ -3061,13 +3061,21 @@ class WP_Object_Cache {
   /**
    * Checkpoint and immediately vacuum.
    *
-   * Notice that
-   * @return void
+   * @return bool True on success, false when refused (for example the cache file stayed locked past its busy timeout).
    */
   public function vacuum() {
-    $this->checkpoint( 'TRUNCATE' );
-    $this->sqlite->exec( 'VACUUM;' );
+    try {
+      if ( ! $this->checkpoint( 'TRUNCATE' ) ) {
+        return false;
+      }
+      $this->sqlite->exec( 'VACUUM;' );
+    } catch ( Exception $ex ) {
+      $this->handle_write_failure( 'vacuum', $ex );
 
+      return false;
+    }
+
+    return true;
   }
 
   /**
@@ -3405,12 +3413,23 @@ class WP_Object_Cache {
    *
    * @param string $arg 'TRUNCATE' to remove WAL file or, the default, 'RESTART' to re-use it.
    *
-   * @return void
+   * @return bool True if the checkpoint ran, false if it was refused.
    */
   private function checkpoint( $arg = 'RESTART' ) {
     $start = hrtime( true );
-    $this->sqlite->exec( "PRAGMA wal_checkpoint($arg)" );
+    try {
+      $this->sqlite->exec( "PRAGMA wal_checkpoint($arg)" );
+    } catch ( Exception $ex ) {
+      /* A refused checkpoint (busy past the timeout) is housekeeping lost,
+       * not a failed request: log it, classify corruption as fatal, and
+       * report false so callers like close() and vacuum() stay alive. */
+      $this->handle_write_failure( 'checkpoint', $ex );
+
+      return false;
+    }
     $this->checkpoint_times[] = 0.000001 * ( hrtime( true ) - $start );
+
+    return true;
   }
 
   /**
@@ -3421,16 +3440,24 @@ class WP_Object_Cache {
    * @return bool true if the flag was already set, false if it wasn't.
    */
   public function set_flag( $name = 'insert' ) {
-    if ( ! $this->setflag_stmt ) {
-      $tbl                = $this->flags_table_name;
-      $this->setflag_stmt =
-        $this->sqlite->prepare( "INSERT OR IGNORE INTO $tbl (name) VALUES (:name );" );
+    try {
+      if ( ! $this->setflag_stmt ) {
+        $tbl                = $this->flags_table_name;
+        $this->setflag_stmt =
+          $this->sqlite->prepare( "INSERT OR IGNORE INTO $tbl (name) VALUES (:name );" );
+      }
+      $stmt = $this->setflag_stmt;
+      $stmt->bindValue( ':name', $name, SQLITE3_TEXT );
+      $result  = $stmt->execute();
+      $already = 0 === $this->sqlite->changes();
+      $result->finalize();
+    } catch ( Exception $ex ) {
+      /* Busy past the timeout reports false instead of throwing into CLI
+       * and deferred-clear callers; only corruption is fatal here. */
+      $this->handle_write_failure( 'set_flag', $ex );
+
+      return false;
     }
-    $stmt = $this->setflag_stmt;
-    $stmt->bindValue( ':name', $name, SQLITE3_TEXT );
-    $result  = $stmt->execute();
-    $already = 0 === $this->sqlite->changes();
-    $result->finalize();
     return $already;
   }
 
@@ -3454,6 +3481,8 @@ class WP_Object_Cache {
       $already = 1 === $this->sqlite->changes();
       $result->finalize();
     } catch ( Exception $e ) {
+      /* Busy past the timeout reports false instead of dying; only a
+       * corruption-class error deletes the files and ends the request. */
       $this->handle_write_failure( 'clear_flag', $e );
 
       return false;
